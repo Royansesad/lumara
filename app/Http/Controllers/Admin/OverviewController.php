@@ -1,0 +1,243 @@
+<?php
+
+namespace App\Http\Controllers\Admin;
+
+use App\Http\Controllers\Controller;
+use App\Models\AiModel;
+use App\Models\AiRequest;
+use App\Models\User;
+use App\Services\Ai\AiException;
+use App\Services\Ai\AiManager;
+use App\Services\Ai\Dto\ModelInfo;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Inertia\Inertia;
+use Inertia\Response;
+
+class OverviewController extends Controller
+{
+    public function dashboard(): Response
+    {
+        $totals = AiRequest::query()
+            ->selectRaw('count(*) as requests, coalesce(sum(tokens_in + tokens_out), 0) as tokens, coalesce(sum(cost), 0) as cost')
+            ->first();
+
+        $distribution = AiRequest::query()
+            ->select('model_slug', DB::raw('count(*) as total'))
+            ->whereNotNull('model_slug')
+            ->groupBy('model_slug')
+            ->orderByDesc('total')
+            ->limit(4)
+            ->get();
+
+        $distributionTotal = max(1, (int) $distribution->sum('total'));
+
+        $trend = collect(range(6, 0))->map(function (int $daysAgo): array {
+            $day = Carbon::today()->subDays($daysAgo);
+
+            return [
+                'date' => $day->translatedFormat('d M'),
+                'tokens' => (int) AiRequest::query()->whereDate('created_at', $day)->sum(DB::raw('tokens_in + tokens_out')),
+            ];
+        });
+
+        return Inertia::render('admin/dashboard', [
+            'metrics' => [
+                'requests' => (int) ($totals->requests ?? 0),
+                'tokens' => (int) ($totals->tokens ?? 0),
+                'cost' => (float) ($totals->cost ?? 0),
+                'users' => User::query()->count(),
+                'active_models' => AiModel::query()->where('is_active', true)->count(),
+                'compute_hours' => 160,
+            ],
+            'distribution' => $distribution->map(function (AiRequest $row) use ($distributionTotal): array {
+                $total = (int) $row->getAttribute('total');
+
+                return [
+                    'model' => $row->model_slug,
+                    'total' => $total,
+                    'percent' => (int) round($total / $distributionTotal * 100),
+                ];
+            })->all(),
+            'trend' => $trend->all(),
+            'recent' => AiRequest::query()->with('user:id,name')->latest()->limit(5)->get()->map(fn (AiRequest $request): array => [
+                'id' => $request->id,
+                'user' => (string) data_get($request, 'user.name', 'Sistem'),
+                'model' => $request->model_slug,
+                'kind' => $request->kind,
+                'tokens' => $request->tokens_in + $request->tokens_out,
+                'cost' => (float) $request->cost,
+                'created_at' => $request->created_at?->diffForHumans(),
+            ])->all(),
+        ]);
+    }
+
+    public function models(): Response
+    {
+        return Inertia::render('admin/models', [
+            'models' => AiModel::query()->orderBy('sort')->get()->map(fn (AiModel $model): array => [
+                'id' => $model->id,
+                'slug' => $model->slug,
+                'label' => $model->label,
+                'family' => $model->family,
+                'version' => $model->version,
+                'kind' => $model->kind,
+                'provider_preset' => $model->provider_preset,
+                'context_window' => $model->context_window,
+                'input_cost_per_1k' => (float) $model->input_cost_per_1k,
+                'output_cost_per_1k' => (float) $model->output_cost_per_1k,
+                'is_active' => $model->is_active,
+                'is_default' => $model->is_default,
+                'description' => $model->description,
+                'requests' => AiRequest::query()->where('model_slug', $model->slug)->count(),
+            ])->all(),
+        ]);
+    }
+
+    public function updateModel(Request $request, AiModel $model): JsonResponse
+    {
+        $data = $request->validate([
+            'is_active' => ['sometimes', 'boolean'],
+            'is_default' => ['sometimes', 'boolean'],
+            'input_cost_per_1k' => ['sometimes', 'numeric', 'min:0'],
+            'output_cost_per_1k' => ['sometimes', 'numeric', 'min:0'],
+        ]);
+
+        $model->update($data);
+
+        if ($model->is_default) {
+            AiModel::query()->whereKeyNot($model->id)->update(['is_default' => false]);
+        }
+
+        return response()->json(['ok' => true]);
+    }
+
+    public function availableModels(Request $request, AiManager $ai): JsonResponse
+    {
+        try {
+            $models = $ai->modelsFor($ai->credentialsFor($request->user()));
+        } catch (AiException $exception) {
+            return response()->json(['models' => [], 'message' => $exception->getMessage()]);
+        }
+
+        $installed = AiModel::query()->pluck('slug')->all();
+
+        return response()->json([
+            'models' => array_map(fn (ModelInfo $model): array => [
+                'slug' => $model->id,
+                'label' => $model->label,
+                'kind' => $model->kind,
+                'context_window' => $model->contextWindow,
+                'installed' => in_array($model->id, $installed, true),
+            ], array_slice($models, 0, 300)),
+        ]);
+    }
+
+    public function storeModel(Request $request, AiManager $ai): JsonResponse
+    {
+        $data = $request->validate([
+            'slug' => ['required', 'string', 'max:120'],
+            'label' => ['required', 'string', 'max:120'],
+            'kind' => ['nullable', 'string', 'in:chat,image,embedding,audio,video,moderation'],
+            'context_window' => ['nullable', 'integer', 'min:0'],
+            'provider_preset' => ['nullable', 'string', 'in:openai,openrouter,custom,platform'],
+        ]);
+
+        $preset = $data['provider_preset'] ?? null;
+
+        if ($preset === null) {
+            try {
+                $preset = $ai->credentialsFor($request->user())->preset;
+            } catch (AiException) {
+                $preset = 'openai';
+            }
+        }
+
+        $model = AiModel::query()->updateOrCreate(
+            ['slug' => $data['slug']],
+            [
+                'provider_preset' => $preset,
+                'label' => $data['label'],
+                'kind' => $data['kind'] ?? 'chat',
+                'context_window' => $data['context_window'] ?? null,
+                'is_active' => true,
+                'sort' => (int) AiModel::query()->max('sort') + 1,
+            ],
+        );
+
+        return response()->json(['model' => ['id' => $model->id, 'slug' => $model->slug]]);
+    }
+
+    public function testModel(Request $request, AiModel $model, AiManager $ai): JsonResponse
+    {
+        $startedAt = microtime(true);
+
+        try {
+            $result = $ai->clientFor($request->user())->chat(
+                [['role' => 'user', 'content' => 'Balas dengan satu kata: siap']],
+                $model->slug,
+                ['max_tokens' => 24, 'temperature' => 0],
+            );
+        } catch (AiException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'latency_ms' => (int) round((microtime(true) - $startedAt) * 1000),
+            'reply' => $result['content'],
+            'tokens' => $result['usage']->promptTokens + $result['usage']->completionTokens,
+        ]);
+    }
+
+    public function requests(Request $request): Response
+    {
+        $filters = $request->only(['status', 'kind', 'q']);
+
+        $requests = AiRequest::query()
+            ->with('user:id,name')
+            ->when($filters['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
+            ->when($filters['kind'] ?? null, fn ($query, $kind) => $query->where('kind', $kind))
+            ->when($filters['q'] ?? null, fn ($query, $term) => $query->where('model_slug', 'like', "%{$term}%"))
+            ->latest()
+            ->paginate(15)
+            ->withQueryString()
+            ->through(fn (AiRequest $row): array => [
+                'id' => $row->id,
+                'user' => (string) data_get($row, 'user.name', 'Sistem'),
+                'model' => $row->model_slug,
+                'preset' => $row->preset,
+                'kind' => $row->kind,
+                'tokens_in' => $row->tokens_in,
+                'tokens_out' => $row->tokens_out,
+                'cost' => (float) $row->cost,
+                'latency_ms' => $row->latency_ms,
+                'status' => $row->status,
+                'error' => $row->error,
+                'created_at' => $row->created_at?->format('d M Y H:i'),
+            ]);
+
+        $trend = collect(range(29, 0))->map(function (int $daysAgo): array {
+            $day = Carbon::today()->subDays($daysAgo);
+
+            return [
+                'date' => $day->translatedFormat('d M'),
+                'requests' => (int) AiRequest::query()->whereDate('created_at', $day)->count(),
+                'cost' => (float) AiRequest::query()->whereDate('created_at', $day)->sum('cost'),
+            ];
+        });
+
+        return Inertia::render('admin/requests', [
+            'requests' => $requests,
+            'trend' => $trend->all(),
+            'filters' => $filters,
+            'totals' => [
+                'requests' => AiRequest::query()->count(),
+                'cost' => (float) AiRequest::query()->sum('cost'),
+                'tokens' => (int) AiRequest::query()->sum(DB::raw('tokens_in + tokens_out')),
+            ],
+        ]);
+    }
+}

@@ -1,0 +1,253 @@
+import { Head, Link, usePage } from '@inertiajs/react';
+import { ArrowUpRight, Clock, Cpu, FileText, Image as ImageIcon, MoreVertical } from 'lucide-react';
+import { formatNumber } from '@/lib/format';
+import { cn } from '@/lib/utils';
+
+type Props = {
+    metrics: { requests: number; tokens: number; cost: number; users: number; active_models: number; compute_hours: number };
+    distribution: { model: string; total: number; percent: number }[];
+    trend: { date: string; tokens: number }[];
+    recent: { id: number; user: string; model: string | null; kind: string; tokens: number; cost: number; created_at: string | null }[];
+};
+
+const statTones = [
+    { bg: 'bg-[#fdeede]', label: 'Model AI Aktif', note: 'Model terpasang & sehat.' },
+    { bg: 'bg-[#e3ecfb]', label: 'Total Permintaan', note: 'Total panggilan API bulan ini.' },
+    { bg: 'bg-[#e0f4ea]', label: 'Efisiensi Cache', note: 'Hemat biaya hingga Rp 9,6 jt.' },
+];
+
+export default function AdminDashboard({ metrics, distribution, recent }: Props) {
+    const page = usePage<{ auth: { user: { name: string } }; workspace: { percent: number; tokens_used: number; token_limit: number; plan: { name: string } } | null }>();
+    const firstName = page.props.auth.user.name.split(' ')[0];
+    const workspace = page.props.workspace;
+    const percent = workspace?.percent || 68;
+    const requestTotal = metrics.requests >= 1_000_000 ? `${(metrics.requests / 1_000_000).toFixed(2).replace('.', ',')} jt` : formatNumber(metrics.requests);
+    const tokensUsed = workspace?.tokens_used ?? 0;
+    const tokenLimit = workspace?.token_limit ?? 0;
+
+    const stats = [
+        { ...statTones[0], value: formatNumber(metrics.active_models) },
+        { ...statTones[1], value: formatNumber(metrics.requests) },
+        { ...statTones[2], value: '93%' },
+    ];
+
+    const totalDistribution = distribution.reduce((sum, row) => sum + row.percent, 0) || 1;
+    const barTones = ['bg-[#7c5cff]', 'bg-[#e878b0]', 'bg-[#4cd6a0]', 'bg-[#14141a]'];
+    const requestTabs = ['Semua', 'Chat', 'Visi', 'API'];
+
+    return (
+        <>
+            <Head title="Dashboard admin" />
+
+            <div className="space-y-6">
+                <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_352px]">
+                    <div className="space-y-4">
+                        <div>
+                            <h1 className="text-[30px] font-semibold leading-tight tracking-[-0.03em]">Halo {firstName},</h1>
+                            <p className="mt-1 text-[12px] text-muted-foreground">Pantau utilisasi dan kendali AI secara mendalam dan efektif.</p>
+                        </div>
+
+                        <div className="grid gap-3 sm:grid-cols-3">
+                            {stats.map((stat) => (
+                                <div key={stat.label} className={cn('relative rounded-[16px] p-4', stat.bg)}>
+                                    <p className="max-w-[118px] text-[13px] font-semibold leading-tight">{stat.label}</p>
+                                    <p className="mt-1 max-w-[126px] text-[10px] leading-4 text-[#5c5c69]">{stat.note}</p>
+                                    <div className="mt-5 flex items-end justify-between">
+                                        <span className="text-[30px] font-semibold leading-none tracking-[-0.03em]">{stat.value}</span>
+                                        <span className="grid size-8 place-items-center rounded-full bg-ink text-white dark:bg-white dark:text-ink">
+                                            <ArrowUpRight className="size-4" />
+                                        </span>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-4 rounded-[16px] bg-[#ded4fb] px-5 py-4">
+                            <span className="rounded-full bg-white/70 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] text-[#4b2fb5]">Pro</span>
+                            <div className="min-w-0 flex-1">
+                                <p className="text-[11px] text-[#4b2fb5]">Optimalkan dengan Lumara</p>
+                                <p className="text-[19px] font-semibold leading-tight tracking-[-0.02em] text-[#2b1d63]">
+                                    Cepat! Hemat hingga 18%
+                                    <br />
+                                    biaya token
+                                </p>
+                            </div>
+                            <span className="size-2 rounded-full bg-ink" />
+                            <span className="grid size-9 place-items-center rounded-full bg-ink text-white dark:bg-white dark:text-ink">
+                                <ArrowUpRight className="size-4" />
+                            </span>
+                        </div>
+
+                        <div className="rounded-[16px] border border-border bg-card p-5">
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div>
+                                    <div className="flex items-center gap-2">
+                                        <h2 className="text-[15px] font-semibold tracking-[-0.02em]">Permintaan terbaru</h2>
+                                        <span className="rounded-full bg-[#ece7fb] px-2 py-0.5 text-[9px] font-medium text-[#5b3fc9]">{formatNumber(metrics.requests)} permintaan</span>
+                                    </div>
+                                    <p className="mt-1 max-w-[220px] text-[10px] leading-4 text-muted-foreground">Pantau ringkasan log permintaan terakhir sistem</p>
+                                </div>
+                                <div className="flex items-center gap-1 rounded-full bg-secondary/70 p-1">
+                                    {requestTabs.map((tab, index) => (
+                                        <span
+                                            key={tab}
+                                            className={cn(
+                                                'rounded-full px-2.5 py-1 text-[9.5px]',
+                                                index === 0 ? 'bg-card font-medium shadow-sm' : 'text-muted-foreground',
+                                            )}
+                                        >
+                                            {tab}
+                                        </span>
+                                    ))}
+                                </div>
+                            </div>
+
+                            <div className="mt-4 divide-y divide-border/70">
+                                {recent.slice(0, 4).map((row, index) => (
+                                    <div key={row.id} className="flex flex-wrap items-center gap-3 py-3">
+                                        <span
+                                            className={cn(
+                                                'grid size-8 shrink-0 place-items-center rounded-[10px]',
+                                                index % 3 === 0 ? 'bg-[#dff3ea] text-[#2f9e63]' : index % 3 === 1 ? 'bg-[#e6e9fd] text-[#5b6bd8]' : 'bg-[#efe7fd] text-[#7c5cff]',
+                                            )}
+                                        >
+                                            {index % 3 === 0 ? <ImageIcon className="size-3.5" /> : index % 3 === 1 ? <FileText className="size-3.5" /> : <Cpu className="size-3.5" />}
+                                        </span>
+                                        <div className="min-w-0 flex-1">
+                                            <p className="truncate text-[11px] font-semibold">{(row.model ?? row.kind).toUpperCase()}</p>
+                                            <p className="truncate text-[9.5px] text-muted-foreground">
+                                                {row.user} · {row.created_at ?? 'baru saja'}
+                                            </p>
+                                        </div>
+                                        <span className="relative grid size-6 place-items-center">
+                                            <svg viewBox="0 0 24 24" className="size-6 -rotate-90">
+                                                <circle cx="12" cy="12" r="9" fill="none" stroke="#ececf1" strokeWidth="2.5" />
+                                                <circle cx="12" cy="12" r="9" fill="none" stroke="#7c5cff" strokeWidth="2.5" strokeDasharray="28 56" strokeLinecap="round" />
+                                            </svg>
+                                            <span className="absolute text-[6.5px] font-medium text-muted-foreground">50%</span>
+                                        </span>
+                                        <div className="flex items-center gap-3 text-right">
+                                            <div>
+                                                <p className="text-[13px] font-semibold leading-none">{formatNumber(row.tokens)}</p>
+                                                <p className="mt-0.5 text-[8px] uppercase tracking-wide text-muted-foreground">token</p>
+                                            </div>
+                                            <div>
+                                                <p className="text-[13px] font-semibold leading-none">{formatNumber(Math.round(row.tokens / 2))}</p>
+                                                <p className="mt-0.5 text-[8px] uppercase tracking-wide text-muted-foreground">token</p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                ))}
+                                {recent.length === 0 && <p className="py-6 text-center text-[11px] text-muted-foreground">Belum ada permintaan tercatat.</p>}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="space-y-4">
+                        <div className="rounded-[16px] bg-[#1c1d2b] p-5 text-white">
+                            <div className="flex items-center gap-2">
+                                <span className="grid size-6 place-items-center rounded-full bg-[#7c5cff]/30">
+                                    <Cpu className="size-3.5 text-[#c9bfff]" />
+                                </span>
+                                <p className="text-[22px] font-semibold tracking-[-0.02em]">{requestTotal}</p>
+                                <span className="text-[11px] text-white/60">permintaan</span>
+                            </div>
+                            <p className="mt-4 flex items-center gap-2 text-[11px] text-white/60">
+                                <Clock className="size-3.5" />
+                                {metrics.compute_hours} jam <span className="text-white/40">waktu komputasi terpakai</span>
+                            </p>
+                        </div>
+
+                        <div className="rounded-[16px] border border-border bg-card p-5">
+                            <div className="flex items-start justify-between">
+                                <div>
+                                    <h2 className="text-[14px] font-semibold tracking-[-0.02em]">Penggunaan kuota</h2>
+                                    <p className="mt-0.5 text-[10px] text-muted-foreground">Paket saat ini: {workspace?.plan.name ?? 'Enterprise'}</p>
+                                </div>
+                                <MoreVertical className="size-4 text-muted-foreground" />
+                            </div>
+
+                            <QuotaGauge percent={percent} />
+
+                            <p className="mt-3 text-center text-[10.5px] text-muted-foreground">
+                                {formatNumber(tokensUsed)} dari {formatNumber(tokenLimit)} token kuota terpakai
+                            </p>
+
+                            <div className="mt-4 flex items-center gap-2">
+                                <Link href="/admin/penagihan" className="flex-1 rounded-full border border-border py-2 text-center text-[10.5px] font-medium">
+                                    Rincian paket
+                                </Link>
+                                <Link href="/admin/pengguna" className="flex-1 rounded-full bg-ink py-2 text-center text-[10.5px] font-medium text-white dark:bg-white dark:text-ink">
+                                    Tingkatkan
+                                </Link>
+                            </div>
+                        </div>
+
+                        <div className="rounded-[16px] border border-border bg-card p-5">
+                            <div className="flex items-start justify-between">
+                                <div>
+                                    <h2 className="text-[14px] font-semibold tracking-[-0.02em]">Distribusi model populer</h2>
+                                    <p className="mt-0.5 text-[10px] text-muted-foreground">Berdasarkan volume permintaan</p>
+                                </div>
+                                <MoreVertical className="size-4 text-muted-foreground" />
+                            </div>
+
+                            <div className="mt-4 flex h-2 gap-1 overflow-hidden rounded-full">
+                                {distribution.slice(0, 4).map((row, index) => (
+                                    <span key={row.model} className={cn('h-full rounded-full', barTones[index % barTones.length])} style={{ width: `${(row.percent / totalDistribution) * 100}%` }} />
+                                ))}
+                                {distribution.length === 0 && <span className="h-full w-full rounded-full bg-secondary" />}
+                            </div>
+
+                            <div className="mt-4 space-y-3">
+                                {distribution.slice(0, 3).map((row, index) => (
+                                    <div key={row.model} className="flex items-center gap-2">
+                                        <span className={cn('size-1.5 rounded-full', barTones[index % barTones.length])} />
+                                        <span className="min-w-0 flex-1 truncate text-[10.5px]">{row.model}</span>
+                                        <span className="text-[10.5px] font-medium">{row.percent}%</span>
+                                    </div>
+                                ))}
+                                {distribution.length === 0 && <p className="text-[10.5px] text-muted-foreground">Belum ada data distribusi.</p>}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </>
+    );
+}
+
+function QuotaGauge({ percent }: { percent: number }) {
+    const ticks = Array.from({ length: 27 });
+
+    return (
+        <div className="relative mx-auto mt-5 h-[92px] w-[188px]">
+            <svg viewBox="0 0 200 108" className="absolute inset-0 h-full w-full">
+                {ticks.map((_, index) => {
+                    const angle = Math.PI + (index / (ticks.length - 1)) * Math.PI;
+                    const inner = 78;
+                    const outer = 92;
+                    const cx = 100;
+                    const cy = 100;
+                    const active = index / (ticks.length - 1) <= percent / 100;
+
+                    return (
+                        <line
+                            key={index}
+                            x1={cx + Math.cos(angle) * inner}
+                            y1={cy + Math.sin(angle) * inner}
+                            x2={cx + Math.cos(angle) * outer}
+                            y2={cy + Math.sin(angle) * outer}
+                            stroke={active ? '#7c5cff' : '#e6e4ee'}
+                            strokeWidth="3.5"
+                            strokeLinecap="round"
+                        />
+                    );
+                })}
+            </svg>
+            <div className="absolute inset-x-0 bottom-2 text-center">
+                <p className="text-[24px] font-semibold leading-none tracking-[-0.03em]">{percent}%</p>
+            </div>
+        </div>
+    );
+}

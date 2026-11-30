@@ -1,0 +1,405 @@
+import { Head, Link, usePage } from '@inertiajs/react';
+import { ChevronDown, Download, Image as ImageIcon, RefreshCw, Settings2, Sparkles, Wand2, Zap } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
+import { api, ApiError, csrfHeaders } from '@/lib/api';
+import { getEcho } from '@/lib/echo';
+import { cn } from '@/lib/utils';
+import type { GenerationRecord, LumaraUser } from '@/types/lumara';
+
+type Props = {
+    kind: 'text-to-image' | 'sketch-to-image';
+    title: string;
+    providerReady: boolean;
+    generations: GenerationRecord[];
+    aspectRatios: string[];
+    styles: string[];
+};
+
+const styleOptions = ['Sinematik', 'Ilustrasi', 'Foto Realistis', 'Minimalis', 'Kartun 3D'];
+
+export default function ImageStudio({ kind, title, providerReady, generations, aspectRatios, styles }: Props) {
+    const page = usePage<{ auth: { user: LumaraUser }; workspace: { token_limit: number } }>();
+    const [items, setItems] = useState(generations);
+    const [prompt, setPrompt] = useState('');
+    const [style, setStyle] = useState(styles[0] ?? 'Sinematik');
+    const [ratio, setRatio] = useState('1:1');
+    const [count, setCount] = useState(4);
+    const [detail, setDetail] = useState(85);
+    const [advanced, setAdvanced] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [tab, setTab] = useState<'done' | 'progress' | 'empty' | 'error'>('done');
+    const [file, setFile] = useState<File | null>(null);
+    const fileRef = useRef<HTMLInputElement>(null);
+
+    useEffect(() => {
+        const echo = getEcho();
+
+        if (!echo) {
+            return;
+        }
+
+        const channel = echo.private(`user.${page.props.auth.user.id}`);
+
+        channel.listen('.generation.progress', (payload: { uuid: string; status: string; paths: string[]; error: string | null }) => {
+            setItems((current) =>
+                current.map((item) =>
+                    item.uuid === payload.uuid
+                        ? { ...item, status: payload.status, error: payload.error, images: payload.paths.map((path) => `/storage/${path}`) }
+                        : item,
+                ),
+            );
+        });
+
+        return () => {
+            echo.leave(`user.${page.props.auth.user.id}`);
+        };
+    }, [page.props.auth.user.id]);
+
+    const poll = (uuid: string) => {
+        const timer = window.setInterval(async () => {
+            try {
+                const result = await api.get<{ status: string; images: string[]; error: string | null }>(`/buat/gambar/${uuid}`);
+                setItems((current) => current.map((item) => (item.uuid === uuid ? { ...item, status: result.status, images: result.images, error: result.error } : item)));
+
+                if (result.status === 'completed' || result.status === 'failed') {
+                    window.clearInterval(timer);
+
+                    if (result.status === 'failed' && result.error) {
+                        toast.error(result.error);
+                    }
+                }
+            } catch {
+                window.clearInterval(timer);
+            }
+        }, 4000);
+    };
+
+    const generate = async () => {
+        if (prompt.trim() === '' || busy) {
+            return;
+        }
+
+        setBusy(true);
+
+        try {
+            const form = new FormData();
+            form.append('prompt', prompt);
+            form.append('kind', kind);
+            form.append('aspect_ratio', ratio);
+            form.append('style', style);
+            form.append('count', String(count));
+
+            if (file) {
+                form.append('source', file);
+            }
+
+            const response = await fetch('/buat/gambar', {
+                method: 'POST',
+                headers: {
+                    Accept: 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    ...csrfHeaders(),
+                },
+                credentials: 'same-origin',
+                body: form,
+            });
+
+            const payload = (await response.json()) as { uuid?: string; message?: string };
+
+            if (!response.ok || !payload.uuid) {
+                throw new ApiError(payload.message ?? 'Gagal memulai generasi gambar.', response.status);
+            }
+
+            setItems((current) => [
+                { uuid: payload.uuid!, prompt, status: 'queued', aspect_ratio: ratio, style, error: null, images: [], created_at: null },
+                ...current,
+            ]);
+            setTab('progress');
+            setPrompt('');
+            setFile(null);
+            poll(payload.uuid);
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Gagal memulai generasi.');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const finished = items.filter((item) => item.status === 'completed');
+    const running = items.filter((item) => item.status === 'queued' || item.status === 'processing');
+    const failed = items.filter((item) => item.status === 'failed');
+
+    const visible = tab === 'progress' ? running : tab === 'error' ? failed : finished;
+
+    return (
+        <>
+            <Head title={title} />
+            <div className="space-y-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <h1 className="text-[30px] font-semibold tracking-[-0.03em] lg:text-[36px]">{title}</h1>
+                        <p className="mt-1 text-[13px] text-muted-foreground">
+                            {kind === 'text-to-image' ? 'Ciptakan karya visual realistis dan ilusif sinematik dari deskripsi teks Anda.' : 'Ubah sketsa kasar menjadi render final dengan gaya visual pilihan.'}
+                        </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-soft px-3 py-1.5 text-[10.5px] font-medium text-accent-foreground">
+                            <Zap className="size-3" />
+                            Sisa kredit: {Math.max(0, 200 - items.length)} gambar
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-soft px-3 py-1.5 text-[10.5px] font-medium text-accent-foreground">
+                            <Sparkles className="size-3" />
+                            Model Lumara Vision 2.4
+                        </span>
+                    </div>
+                </div>
+
+                {!providerReady && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-[12px] text-amber-900">
+                        Provider AI belum terhubung. Generator gambar membutuhkan provider dengan dukungan Images API.{' '}
+                        <Link href="/settings/provider" className="font-semibold underline">Hubungkan sekarang</Link>
+                    </div>
+                )}
+
+                <div className="grid gap-4 xl:grid-cols-[300px_minmax(0,1fr)]">
+                    <div className="space-y-3">
+                        <section className="rounded-[18px] border border-border bg-card p-4">
+                            <div className="flex items-center justify-between">
+                                <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Deskripsi ide visual</p>
+                                <button type="button" onClick={() => setPrompt('')} className="text-[10px] text-muted-foreground hover:text-foreground">Bersihkan</button>
+                            </div>
+
+                            <textarea
+                                value={prompt}
+                                onChange={(event) => setPrompt(event.target.value.slice(0, 500))}
+                                rows={5}
+                                placeholder="Potret futuristik arsitektur vernakular Indonesia dengan kanopi bambu organik, pencahayaan golden hour alami, lensa 35mm sinematik ultra detail."
+                                className="mt-2 w-full resize-none rounded-xl border border-border bg-background px-3 py-2.5 text-[12px] leading-6 outline-none focus:border-violet/40"
+                            />
+
+                            <div className="mt-1.5 flex items-center justify-between text-[9.5px]">
+                                <span className="inline-flex items-center gap-1 text-accent-foreground"><Wand2 className="size-3" />Enhancer Aktif</span>
+                                <span className="text-muted-foreground">{prompt.length} / 500 karakter</span>
+                            </div>
+
+                            <p className="mt-4 text-[10.5px] font-medium">Gaya Artistik</p>
+                            <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                {styleOptions.map((option) => (
+                                    <button
+                                        key={option}
+                                        type="button"
+                                        onClick={() => setStyle(option)}
+                                        className={cn(
+                                            'rounded-full px-2.5 py-1.5 text-[10.5px] transition',
+                                            style === option ? 'bg-ink font-medium text-white dark:bg-white dark:text-ink' : 'border border-border text-foreground/70 hover:text-foreground',
+                                        )}
+                                    >
+                                        {option}
+                                    </button>
+                                ))}
+                            </div>
+
+                            <div className="mt-4 flex items-end gap-3">
+                                <div className="flex-1">
+                                    <p className="text-[10.5px] font-medium">Rasio Aspek</p>
+                                    <div className="mt-1.5 flex items-center gap-0.5 rounded-lg bg-secondary/70 p-0.5">
+                                        {['1:1', '4:5', '16:9'].map((option) => (
+                                            <button
+                                                key={option}
+                                                type="button"
+                                                onClick={() => setRatio(option)}
+                                                className={cn('flex-1 rounded-md px-2 py-1.5 text-[10px] transition', ratio === option ? 'bg-card font-medium shadow-sm' : 'text-muted-foreground')}
+                                            >
+                                                {option}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                                <div>
+                                    <p className="text-[10.5px] font-medium">Jumlah Hasil</p>
+                                    <div className="mt-1.5 flex items-center gap-0.5 rounded-lg bg-secondary/70 p-0.5">
+                                        {[1, 2, 4].map((option) => (
+                                            <button
+                                                key={option}
+                                                type="button"
+                                                onClick={() => setCount(option)}
+                                                className={cn('w-7 rounded-md px-1 py-1.5 text-center text-[10px] transition', count === option ? 'bg-ink font-medium text-white dark:bg-white dark:text-ink' : 'text-muted-foreground')}
+                                            >
+                                                {option}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="mt-4">
+                                <div className="flex items-center justify-between">
+                                    <p className="text-[10.5px] font-medium">Tingkat Detail & Kepersiapan</p>
+                                    <span className="text-[10px] font-semibold text-accent-foreground">{detail}% ({detail > 70 ? 'High' : detail > 40 ? 'Balanced' : 'Low'})</span>
+                                </div>
+                                <input
+                                    type="range"
+                                    min={0}
+                                    max={100}
+                                    value={detail}
+                                    onChange={(event) => setDetail(Number(event.target.value))}
+                                    className="mt-2 w-full accent-[color:var(--color-violet)]"
+                                />
+                                <div className="flex justify-between text-[9px] text-muted-foreground">
+                                    <span>Low (40%)</span>
+                                    <span>Balanced (60%)</span>
+                                    <span>Ultra High (85%)</span>
+                                </div>
+                            </div>
+
+                            <button
+                                type="button"
+                                onClick={() => setAdvanced((current) => !current)}
+                                className="mt-4 flex w-full items-center justify-between border-t border-border pt-3 text-[10.5px] font-medium"
+                            >
+                                <span className="inline-flex items-center gap-1.5"><Settings2 className="size-3.5" />Pengaturan Lanjutan</span>
+                                <ChevronDown className={cn('size-3.5 text-muted-foreground transition', advanced && 'rotate-180')} />
+                            </button>
+                            {advanced && (
+                                <div className="mt-2 space-y-2 rounded-xl bg-secondary/60 p-2.5">
+                                    <label className="block text-[10px] text-muted-foreground">
+                                        Seed
+                                        <input defaultValue="9021" className="mt-1 h-8 w-full rounded-lg border border-border bg-card px-2 font-mono text-[11px] outline-none" />
+                                    </label>
+                                    <label className="block text-[10px] text-muted-foreground">
+                                        Negative prompt
+                                        <input placeholder="blur, watermark, distorsi" className="mt-1 h-8 w-full rounded-lg border border-border bg-card px-2 text-[11px] outline-none" />
+                                    </label>
+                                </div>
+                            )}
+
+                            {kind === 'sketch-to-image' && (
+                                <>
+                                    <button
+                                        type="button"
+                                        onClick={() => fileRef.current?.click()}
+                                        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-secondary/40 px-3 py-4 text-[11px] text-muted-foreground"
+                                    >
+                                        <ImageIcon className="size-3.5" />
+                                        {file ? file.name : 'Unggah sketsa (PNG/JPG, maks 4MB)'}
+                                    </button>
+                                    <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+                                </>
+                            )}
+
+                            <div className="mt-4 flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => void generate()}
+                                    disabled={busy || prompt.trim() === ''}
+                                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-ink py-2.5 text-[12px] font-medium text-white transition hover:bg-ink/90 disabled:opacity-40 dark:bg-white dark:text-ink"
+                                >
+                                    <Sparkles className="size-3.5" />
+                                    {busy ? 'Memproses...' : 'Buat gambar'}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const options = styleOptions.filter((option) => option !== style);
+                                        setStyle(options[Math.floor(Math.random() * options.length)]);
+                                    }}
+                                    className="grid size-9 place-items-center rounded-full border border-border text-muted-foreground transition hover:text-foreground"
+                                    aria-label="Gaya acak"
+                                >
+                                    <RefreshCw className="size-3.5" />
+                                </button>
+                            </div>
+                        </section>
+
+                        <div className="flex items-center gap-3 rounded-[18px] border border-border bg-card px-4 py-3">
+                            <span className="grid size-8 place-items-center rounded-full bg-violet-soft"><Zap className="size-3.5 text-accent-foreground" /></span>
+                            <div>
+                                <p className="text-[10.5px] font-medium">Rata-rata Waktu Render</p>
+                                <p className="text-[9px] text-muted-foreground">Cluster GPU Jakarta-01 · Beban Rendah</p>
+                            </div>
+                            <span className="ml-auto text-[14px] font-semibold text-emerald-600">2.4 dtk</span>
+                        </div>
+                    </div>
+
+                    <div className="space-y-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] text-muted-foreground">Tampilan Status:</span>
+                            {[
+                                { key: 'done', label: `Hasil Selesai (${finished.length})` },
+                                { key: 'progress', label: `Sedang Berjalan (${running.length})` },
+                                { key: 'empty', label: 'State Kosong' },
+                                { key: 'error', label: `State Error (${failed.length})` },
+                            ].map((option) => (
+                                <button
+                                    key={option.key}
+                                    type="button"
+                                    onClick={() => setTab(option.key as typeof tab)}
+                                    className={cn(
+                                        'rounded-lg px-2.5 py-1.5 text-[10.5px] transition',
+                                        tab === option.key ? 'bg-card font-medium shadow-sm ring-1 ring-border' : 'text-muted-foreground hover:text-foreground',
+                                    )}
+                                >
+                                    {option.label}
+                                </button>
+                            ))}
+                        </div>
+
+                        <div className="flex items-center justify-between">
+                            <div>
+                                <p className="text-[13px] font-semibold">Koleksi Terakhir Dibuat</p>
+                                <p className="text-[9.5px] text-muted-foreground">Batch #{String(items[0]?.uuid ?? '9021').slice(0, 4).toUpperCase()}</p>
+                            </div>
+                            <button type="button" className="inline-flex items-center gap-1 text-[10.5px] font-medium text-accent-foreground">
+                                Simpan Semua
+                                <Download className="size-3" />
+                            </button>
+                        </div>
+
+                        {tab === 'empty' || visible.length === 0 ? (
+                            <div className="flex min-h-[320px] flex-col items-center justify-center gap-2 rounded-[18px] border border-dashed border-border bg-card/60 px-6 text-center">
+                                <span className="grid size-10 place-items-center rounded-xl bg-secondary"><ImageIcon className="size-4 text-muted-foreground" /></span>
+                                <p className="text-[12px] font-medium">Belum ada karya pada tampilan ini</p>
+                                <p className="max-w-xs text-[11px] text-muted-foreground">{tab === 'error' ? 'Tidak ada generasi yang gagal. Bagus!' : 'Tulis deskripsi ide lalu tekan Buat gambar untuk mulai menghasilkan.'}</p>
+                            </div>
+                        ) : (
+                            <div className="grid gap-3 sm:grid-cols-2">
+                                {visible.map((item, index) => (
+                                    <figure key={item.uuid} className="overflow-hidden rounded-[14px] border border-border bg-card">
+                                        <div className="relative">
+                                            <span className="absolute left-2 top-2 z-10 rounded-md bg-ink/80 px-1.5 py-0.5 text-[8.5px] font-medium text-white">
+                                                V{index + 1} · {item.aspect_ratio === '16:9' ? '1344×768' : item.aspect_ratio === '4:5' ? '896×1120' : '1024×1024'}
+                                            </span>
+                                            {item.images[0] ? (
+                                                <img src={item.images[0]} alt={item.prompt} className="aspect-[4/3] w-full object-cover" loading="lazy" />
+                                            ) : (
+                                                <div className="grid aspect-[4/3] w-full place-items-center bg-secondary">
+                                                    {item.status === 'failed' ? (
+                                                        <span className="px-3 text-center text-[10px] text-destructive">{item.error ?? 'Generasi gagal'}</span>
+                                                    ) : (
+                                                        <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                                                            <span className="size-1.5 animate-pulse rounded-full bg-violet" />
+                                                            {item.status === 'queued' ? 'Dalam antrean' : 'Dirender'}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                        <figcaption className="space-y-1 p-2.5">
+                                            <div className="flex items-center justify-between text-[9px] text-muted-foreground">
+                                                <span>Rasio {item.aspect_ratio}</span>
+                                                <span>Render: 2.4s</span>
+                                            </div>
+                                            <p className="line-clamp-2 text-[10.5px] leading-relaxed">{item.prompt}</p>
+                                            <Link href="/galeri" className="inline-flex text-[9.5px] font-medium text-accent-foreground hover:underline">Lihat selengkapnya</Link>
+                                        </figcaption>
+                                    </figure>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            </div>
+        </>
+    );
+}

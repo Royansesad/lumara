@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { initializeTheme } from '@/hooks/use-appearance';
+import { initializeVisualPreferences } from '@/lib/preferences';
 import AdminLayout from '@/layouts/admin-layout';
 import AuthLayout from '@/layouts/auth-layout';
 import LumaraLayout from '@/layouts/lumara-layout';
@@ -27,6 +28,7 @@ void createInertiaApp({
         switch (true) {
             case name === 'welcome':
             case name === 'pricing':
+            case name === 'chat/shared':
                 return null;
             case name.startsWith('auth/'):
                 return AuthLayout;
@@ -55,3 +57,4 @@ void createInertiaApp({
 });
 
 initializeTheme();
+initializeVisualPreferences();

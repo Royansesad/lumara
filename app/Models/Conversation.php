@@ -18,6 +18,7 @@ use Illuminate\Support\Str;
  * @property string $title
  * @property string $mode
  * @property string $status
+ * @property string|null $share_token
  * @property string|null $model_slug
  * @property int $tokens_in
  * @property int $tokens_out
@@ -27,7 +28,7 @@ use Illuminate\Support\Str;
  * @property array<string, mixed>|null $meta
  */
 #[Fillable([
-    'uuid', 'user_id', 'project_id', 'ai_provider_id', 'title', 'mode', 'status',
+    'uuid', 'user_id', 'project_id', 'ai_provider_id', 'title', 'mode', 'status', 'share_token',
     'model_slug', 'tokens_in', 'tokens_out', 'is_favorite', 'is_pinned', 'last_message_at', 'meta',
 ])]
 class Conversation extends Model

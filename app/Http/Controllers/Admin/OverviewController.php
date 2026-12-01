@@ -34,6 +34,33 @@ class OverviewController extends Controller
 
         $distributionTotal = max(1, (int) $distribution->sum('total'));
 
+        $modelHealth = AiRequest::query()
+            ->where('created_at', '>=', now()->subDays(7))
+            ->whereNotNull('model_slug')
+            ->selectRaw("model_slug, count(*) as total, sum(case when status = 'error' then 1 else 0 end) as errors, avg(latency_ms) as latency")
+            ->groupBy('model_slug')
+            ->orderByDesc('total')
+            ->limit(6)
+            ->get()
+            ->map(fn (AiRequest $row): array => [
+                'model' => (string) $row->model_slug,
+                'total' => (int) $row->getAttribute('total'),
+                'errors' => (int) $row->getAttribute('errors'),
+                'error_rate' => (int) $row->getAttribute('total') > 0
+                    ? (int) round((int) $row->getAttribute('errors') / (int) $row->getAttribute('total') * 100)
+                    : 0,
+                'latency_ms' => (int) round((float) $row->getAttribute('latency')),
+            ])
+            ->all();
+
+        $readiness = [
+            ['label' => 'Kunci platform AI', 'ready' => filled(config('services.openai.key')), 'detail' => (string) config('services.openai.base_url')],
+            ['label' => 'Queue worker', 'ready' => config('queue.default') !== 'sync', 'detail' => 'driver: '.config('queue.default')],
+            ['label' => 'Realtime (Reverb)', 'ready' => filled(config('reverb.apps.apps.0.key') ?? null), 'detail' => 'driver: '.config('broadcasting.default')],
+            ['label' => 'Penyimpanan', 'ready' => is_writable(storage_path('app')), 'detail' => 'storage/app'],
+            ['label' => 'Cache', 'ready' => true, 'detail' => 'driver: '.config('cache.default')],
+        ];
+
         $trend = collect(range(6, 0))->map(function (int $daysAgo): array {
             $day = Carbon::today()->subDays($daysAgo);
 
@@ -62,6 +89,8 @@ class OverviewController extends Controller
                 ];
             })->all(),
             'trend' => $trend->all(),
+            'modelHealth' => $modelHealth,
+            'readiness' => $readiness,
             'recent' => AiRequest::query()->with('user:id,name')->latest()->limit(5)->get()->map(fn (AiRequest $request): array => [
                 'id' => $request->id,
                 'user' => (string) data_get($request, 'user.name', 'Sistem'),

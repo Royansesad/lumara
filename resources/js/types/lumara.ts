@@ -46,6 +46,7 @@ export type ChatMessage = {
     role: 'user' | 'assistant' | 'system';
     content: string;
     tokens: number | null;
+    latency_ms?: number | null;
     model_slug: string | null;
     created_at: string | null;
 };
@@ -55,6 +56,7 @@ export type ConversationDetail = {
     title: string;
     mode: string;
     status: string;
+    share_token: string | null;
     model_slug: string | null;
     tokens: number;
     is_favorite: boolean;
@@ -66,6 +68,7 @@ export type ModelOption = {
     label: string;
     kind: string;
     pricing: number;
+    context?: number | null;
 };
 
 export type ProviderRecord = {
@@ -100,6 +103,8 @@ export type GenerationRecord = {
     status: string;
     aspect_ratio: string;
     style: string | null;
+    model_slug?: string | null;
+    latency_ms?: number | null;
     error: string | null;
     images: string[];
     created_at: string | null;

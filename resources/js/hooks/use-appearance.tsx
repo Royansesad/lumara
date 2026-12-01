@@ -29,12 +29,46 @@ const setCookie = (name: string, value: string, days = 365): void => {
     document.cookie = `${name}=${value};path=/;max-age=${maxAge};SameSite=Lax`;
 };
 
+const isAppearance = (value: string | null): value is Appearance =>
+    value === 'light' || value === 'dark' || value === 'system';
+
+const getCookie = (name: string): string | null => {
+    if (typeof document === 'undefined') {
+        return null;
+    }
+
+    const entry = document.cookie
+        .split('; ')
+        .find((item) => item.startsWith(`${name}=`));
+
+    return entry ? decodeURIComponent(entry.slice(name.length + 1)) : null;
+};
+
+/**
+ * localStorage wins, but the cookie carries the theme saved on the server
+ * (`user_preferences.theme`) so a new browser does not fall back to the OS theme.
+ */
 const getStoredAppearance = (): Appearance => {
     if (typeof window === 'undefined') {
         return 'system';
     }
 
-    return (localStorage.getItem('appearance') as Appearance) || 'system';
+    const stored = localStorage.getItem('appearance');
+
+    if (isAppearance(stored)) {
+        return stored;
+    }
+
+    const cookie = getCookie('appearance');
+
+    if (isAppearance(cookie)) {
+        return cookie;
+    }
+
+    // Tema akun yang dikirim server (user_preferences.theme) sebelum cookie ada.
+    const server = document.querySelector<HTMLMetaElement>('meta[name="appearance"]')?.content ?? null;
+
+    return isAppearance(server) ? server : 'system';
 };
 
 const isDarkMode = (appearance: Appearance): boolean => {
@@ -68,19 +102,19 @@ const mediaQuery = (): MediaQueryList | null => {
     return window.matchMedia('(prefers-color-scheme: dark)');
 };
 
-const handleSystemThemeChange = (): void => applyTheme(currentAppearance);
+const handleSystemThemeChange = (): void => {
+    applyTheme(currentAppearance);
+    notify();
+};
 
 export function initializeTheme(): void {
     if (typeof window === 'undefined') {
         return;
     }
 
-    if (!localStorage.getItem('appearance')) {
-        localStorage.setItem('appearance', 'system');
-        setCookie('appearance', 'system');
-    }
-
     currentAppearance = getStoredAppearance();
+    localStorage.setItem('appearance', currentAppearance);
+    setCookie('appearance', currentAppearance);
     applyTheme(currentAppearance);
 
     // Set up system theme change listener

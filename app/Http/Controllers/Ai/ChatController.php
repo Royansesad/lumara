@@ -10,6 +10,7 @@ use App\Services\Ai\AiManager;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -47,13 +48,14 @@ class ChatController extends Controller
             'catalog' => $ai->catalog($request->user()),
             'defaultModel' => $conversation->model_slug ?: $this->defaultModel($ai, $request),
             'providerReady' => $ai->hasProvider($request->user()),
+            'showUsage' => (bool) data_get($request->user()->preference()->first(), 'show_usage', true),
         ]);
     }
 
     public function store(Request $request): JsonResponse|RedirectResponse
     {
         $data = $request->validate([
-            'prompt' => ['nullable', 'string', 'max:120000'],
+            'prompt' => ['nullable', 'string', 'max:500000'],
             'mode' => ['nullable', 'string', 'in:menulis,pemrograman,edukasi,gambar'],
             'project_id' => ['nullable', 'integer', 'exists:projects,id'],
             'model' => ['nullable', 'string', 'max:120'],
@@ -103,6 +105,28 @@ class ChatController extends Controller
         return response()->json(['conversation' => $this->conversationPayload($conversation->refresh())]);
     }
 
+    public function share(Request $request, Conversation $conversation): JsonResponse
+    {
+        abort_unless($conversation->user_id === $request->user()->id, 403);
+
+        $token = $conversation->share_token ?? Str::random(40);
+        $conversation->update(['share_token' => $token]);
+
+        return response()->json([
+            'token' => $token,
+            'url' => route('chat.shared', $token),
+        ]);
+    }
+
+    public function unshare(Request $request, Conversation $conversation): JsonResponse
+    {
+        abort_unless($conversation->user_id === $request->user()->id, 403);
+
+        $conversation->update(['share_token' => null]);
+
+        return response()->json(['shared' => false]);
+    }
+
     public function destroy(Request $request, Conversation $conversation): JsonResponse
     {
         abort_unless($conversation->user_id === $request->user()->id, 403);
@@ -144,6 +168,7 @@ class ChatController extends Controller
             'title' => $conversation->title,
             'mode' => $conversation->mode,
             'status' => $conversation->status,
+            'share_token' => $conversation->share_token,
             'model_slug' => $conversation->model_slug,
             'tokens' => $conversation->tokens_in + $conversation->tokens_out,
             'is_favorite' => $conversation->is_favorite,
@@ -152,6 +177,7 @@ class ChatController extends Controller
                 'role' => $message->role,
                 'content' => $message->content,
                 'tokens' => $message->tokens,
+                'latency_ms' => $message->latency_ms,
                 'model_slug' => $message->model_slug,
                 'created_at' => $message->created_at?->toIso8601String(),
             ])->all(),

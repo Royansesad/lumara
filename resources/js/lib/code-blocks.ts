@@ -1,4 +1,50 @@
+import hljs from 'highlight.js/lib/common';
+
 export type ContentPart = { type: 'text' | 'code'; content: string; language: string };
+
+const ALIASES: Record<string, string> = {
+    js: 'javascript',
+    jsx: 'javascript',
+    mjs: 'javascript',
+    cjs: 'javascript',
+    ts: 'typescript',
+    tsx: 'typescript',
+    py: 'python',
+    sh: 'bash',
+    shell: 'bash',
+    zsh: 'bash',
+    console: 'bash',
+    html: 'xml',
+    htm: 'xml',
+    xhtml: 'xml',
+    svg: 'xml',
+    vue: 'xml',
+    yml: 'yaml',
+    jsonc: 'json',
+    md: 'markdown',
+    mysql: 'sql',
+    pgsql: 'sql',
+    postgres: 'sql',
+};
+
+/**
+ * Menorotkan kode ke HTML ber-span kelas highlight.js, atau null bila bahasanya
+ * tidak dikenali (blok lalu dirender sebagai teks biasa).
+ */
+export function highlightCode(code: string, language: string): string | null {
+    const requested = language.trim().toLowerCase();
+    const name = ALIASES[requested] ?? requested;
+
+    if (name === '' || name === 'kode' || !hljs.getLanguage(name)) {
+        return null;
+    }
+
+    try {
+        return hljs.highlight(code, { language: name, ignoreIllegals: true }).value;
+    } catch {
+        return null;
+    }
+}
 
 /**
  * Memecah jawaban model menjadi teks dan blok kode berpagar (```html, ```ts, ...).
@@ -53,14 +99,35 @@ export function isHtmlArtifact(artifact: { language: string; code: string }): bo
     return HTML_LANGUAGES.has(language) || ((language === 'kode' || language === '') && /^\s*<(!doctype|html)/i.test(artifact.code));
 }
 
+/**
+ * Pratinjau menjalankan HTML/JS buatan model. Sandbox iframe tidak memblokir
+ * permintaan jaringan, jadi CSP ini menutup jalur exfiltrasi data.
+ */
+const PREVIEW_CSP =
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'";
+
+function withPreviewCsp(document: string): string {
+    const meta = `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}" />`;
+
+    if (/<head[^>]*>/i.test(document)) {
+        return document.replace(/<head[^>]*>/i, (match) => `${match}\n${meta}`);
+    }
+
+    if (/<html[^>]*>/i.test(document)) {
+        return document.replace(/<html[^>]*>/i, (match) => `${match}\n<head>${meta}</head>`);
+    }
+
+    return `${meta}\n${document}`;
+}
+
 export function htmlDocument(code: string): string {
     const trimmed = code.trimStart().toLowerCase();
 
     if (trimmed.startsWith('<!doctype') || trimmed.startsWith('<html')) {
-        return code;
+        return withPreviewCsp(code);
     }
 
-    return [
+    return withPreviewCsp([
         '<!doctype html>',
         '<html lang="id">',
         '<head>',
@@ -72,5 +139,5 @@ export function htmlDocument(code: string): string {
         code,
         '</body>',
         '</html>',
-    ].join('\n');
+    ].join('\n'));
 }

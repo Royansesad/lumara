@@ -6,9 +6,14 @@ use App\Events\ConversationUpdated;
 use App\Http\Controllers\Controller;
 use App\Jobs\GenerateConversationTitle;
 use App\Models\Conversation;
+use App\Models\Message;
+use App\Models\User;
+use App\Models\UserPreference;
 use App\Services\Ai\AiException;
 use App\Services\Ai\AiManager;
 use App\Services\Ai\Dto\Usage;
+use App\Services\Ai\HistorySelector;
+use App\Services\Ai\SystemPrompt;
 use App\Services\Ai\UsageRecorder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -17,23 +22,22 @@ use Throwable;
 
 class ChatStreamController extends Controller
 {
-    private const MODE_PROMPTS = [
-        'menulis' => 'Anda adalah asisten menulis Lumara. Jawab dalam Bahasa Indonesia yang rapi, terstruktur, dan siap pakai.',
-        'pemrograman' => 'Anda adalah asisten rekayasa perangkat lunak Lumara. Berikan kode yang benar, jelaskan keputusan teknis, dan gunakan blok kode dengan bahasa yang tepat.',
-        'edukasi' => 'Anda adalah tutor Lumara. Jelaskan konsep sulit dengan analogi sederhana dan langkah bertahap.',
-        'gambar' => 'Anda adalah direktur seni Lumara. Bantu pengguna menyusun prompt visual yang detail, termasuk gaya, komposisi, dan pencahayaan.',
-    ];
+    private const CHECKPOINT_SECONDS = 2.0;
+
+    private const MAX_MODEL_ATTEMPTS = 3;
 
     public function __invoke(
         Request $request,
         Conversation $conversation,
         AiManager $ai,
         UsageRecorder $usage,
+        HistorySelector $historySelector,
+        SystemPrompt $systemPromptBuilder,
     ): StreamedResponse|JsonResponse {
         abort_unless($conversation->user_id === $request->user()->id, 403);
 
         $data = $request->validate([
-            'message' => ['nullable', 'string', 'max:120000'],
+            'message' => ['nullable', 'string', 'max:500000'],
             'model' => ['nullable', 'string', 'max:120'],
         ]);
 
@@ -65,20 +69,35 @@ class ChatStreamController extends Controller
         }
 
         $conversation->update([
-            'status' => 'streaming',
+            'status' => 'draft',
             'model_slug' => $model,
             'ai_provider_id' => $credentials->providerId,
             'last_message_at' => now(),
         ]);
 
-        $systemPrompt = self::MODE_PROMPTS[$conversation->mode] ?? self::MODE_PROMPTS['menulis'];
-        $payload = array_merge([['role' => 'system', 'content' => $systemPrompt]], array_slice($history, -20));
+        $preference = $user->preference()->first();
+        $systemPrompt = $systemPromptBuilder->build($conversation->mode, $preference);
+        $temperature = $preference instanceof UserPreference ? (float) $preference->temperature : 0.7;
+        $contextWindow = $this->contextWindow($ai, $user, $model);
+        $maxOutput = $historySelector->maxOutputTokens($contextWindow);
+        $selection = $historySelector->select($history, $historySelector->inputBudget($contextWindow));
+        $dropped = $selection['dropped'];
+        $truncated = $selection['truncated'];
+        $payload = array_merge([['role' => 'system', 'content' => $systemPrompt]], $selection['messages']);
+        $candidates = $this->candidateModels($ai, $user, $model);
 
         $conversationId = $conversation->id;
 
-        return response()->stream(function () use ($payload, $model, $client, $conversationId, $credentials, $usage, $user): void {
+        return response()->stream(function () use ($payload, $model, $candidates, $client, $conversationId, $credentials, $usage, $user, $dropped, $truncated, $temperature, $maxOutput): void {
+            // Streaming token bisa jauh lebih lama dari max_execution_time default
+            // (30 detik); tanpa ini respons terpotong di tengah.
+            set_time_limit(0);
+
             $full = '';
             $finishReason = null;
+            $usedModel = $model;
+            $partial = null;
+            $lastCheckpoint = 0.0;
             $startedAt = microtime(true);
 
             while (ob_get_level() > 0) {
@@ -89,16 +108,66 @@ class ChatStreamController extends Controller
             flush();
 
             try {
-                foreach ($client->streamChat($payload, $model) as $chunk) {
-                    $finishReason = $chunk->finishReason ?? $finishReason;
+                foreach ($candidates as $index => $candidate) {
+                    $usedModel = $candidate;
+                    $attempt = 0;
 
-                    if ($chunk->delta === '') {
-                        continue;
+                    while (true) {
+                        $attempt++;
+
+                        try {
+                            foreach ($client->streamChat($payload, $candidate, ['temperature' => $temperature, 'max_tokens' => $maxOutput]) as $chunk) {
+                                if (connection_aborted() === 1) {
+                                    $this->checkpoint($conversationId, $partial, $full, $usedModel, force: true);
+                                    Conversation::query()->whereKey($conversationId)->update(['status' => 'draft']);
+
+                                    return;
+                                }
+
+                                $finishReason = $chunk->finishReason ?? $finishReason;
+
+                                if ($chunk->delta === '') {
+                                    continue;
+                                }
+
+                                $full .= $chunk->delta;
+                                echo 'data: '.json_encode(['delta' => $chunk->delta], JSON_UNESCAPED_UNICODE)."\n\n";
+                                flush();
+
+                                if (microtime(true) - $lastCheckpoint >= self::CHECKPOINT_SECONDS) {
+                                    $partial = $this->checkpoint($conversationId, $partial, $full, $usedModel);
+                                    $lastCheckpoint = microtime(true);
+                                }
+                            }
+
+                            break;
+                        } catch (Throwable $exception) {
+                            if ($full !== '') {
+                                throw $exception;
+                            }
+
+                            if ($attempt === 1 && $exception instanceof AiException && $exception->retryable) {
+                                usleep(600_000);
+
+                                continue;
+                            }
+
+                            $next = $candidates[$index + 1] ?? null;
+
+                            if ($next === null) {
+                                throw $exception;
+                            }
+
+                            echo "event: fallback\n";
+                            echo 'data: '.json_encode([
+                                'message' => $exception->getMessage(),
+                                'model' => $next,
+                            ], JSON_UNESCAPED_UNICODE)."\n\n";
+                            flush();
+
+                            continue 2;
+                        }
                     }
-
-                    $full .= $chunk->delta;
-                    echo 'data: '.json_encode(['delta' => $chunk->delta], JSON_UNESCAPED_UNICODE)."\n\n";
-                    flush();
                 }
 
                 if ($finishReason === 'length') {
@@ -108,11 +177,15 @@ class ChatStreamController extends Controller
                     flush();
                 }
             } catch (Throwable $exception) {
-                $conversation = Conversation::query()->find($conversationId);
-                $conversation?->update(['status' => 'error']);
+                $partial = $this->checkpoint($conversationId, $partial, $full, $usedModel, force: true);
 
-                echo 'event: error'."\n";
-                echo 'data: '.json_encode(['message' => $exception->getMessage()], JSON_UNESCAPED_UNICODE)."\n\n";
+                Conversation::query()->whereKey($conversationId)->update(['status' => 'error']);
+
+                echo "event: error\n";
+                echo 'data: '.json_encode([
+                    'message' => $exception->getMessage(),
+                    'partial' => $partial instanceof Message && $full !== '',
+                ], JSON_UNESCAPED_UNICODE)."\n\n";
                 flush();
 
                 return;
@@ -126,16 +199,28 @@ class ChatStreamController extends Controller
 
             $tokensOut = max(1, (int) ceil(mb_strlen($full) / 4));
             $tokensIn = max(1, (int) ceil(mb_strlen(implode(' ', array_column($payload, 'content'))) / 4));
+            $latencyMs = (int) ((microtime(true) - $startedAt) * 1000);
 
-            $conversation->messages()->create([
-                'role' => 'assistant',
-                'content' => $full,
-                'tokens' => $tokensOut,
-                'model_slug' => $model,
-            ]);
+            if ($partial instanceof Message) {
+                $partial->update([
+                    'content' => $full,
+                    'tokens' => $tokensOut,
+                    'latency_ms' => $latencyMs,
+                    'model_slug' => $usedModel,
+                ]);
+            } else {
+                $conversation->messages()->create([
+                    'role' => 'assistant',
+                    'content' => $full,
+                    'tokens' => $tokensOut,
+                    'latency_ms' => $latencyMs,
+                    'model_slug' => $usedModel,
+                ]);
+            }
 
             $conversation->update([
                 'status' => 'selesai',
+                'model_slug' => $usedModel,
                 'tokens_in' => $conversation->tokens_in + $tokensIn,
                 'tokens_out' => $conversation->tokens_out + $tokensOut,
                 'last_message_at' => now(),
@@ -146,23 +231,23 @@ class ChatStreamController extends Controller
                     user: $user,
                     providerId: $credentials->providerId,
                     preset: $credentials->preset,
-                    modelSlug: $model,
+                    modelSlug: $usedModel,
                     tokensIn: $tokensIn,
                     tokensOut: $tokensOut,
-                    cost: app(AiManager::class)->costFor($model, new Usage($tokensIn, $tokensOut)),
-                    latencyMs: (int) ((microtime(true) - $startedAt) * 1000),
+                    cost: app(AiManager::class)->costFor($usedModel, new Usage($tokensIn, $tokensOut)),
+                    latencyMs: $latencyMs,
                 );
 
                 GenerateConversationTitle::dispatch($conversation->id);
             } catch (Throwable $exception) {
-                // Usage and title generation must never swallow the closing event of the stream.
+                // Usage dan judul tidak boleh menelan event penutup stream.
                 report($exception);
             }
 
             try {
                 ConversationUpdated::dispatch($conversation);
             } catch (Throwable $exception) {
-                // Realtime is optional: a missing websocket server must not break the stream.
+                // Realtime opsional: server websocket mati tidak boleh memutus stream.
                 report($exception);
             }
 
@@ -171,6 +256,9 @@ class ChatStreamController extends Controller
                 'tokens' => $tokensOut,
                 'tokens_in' => $tokensIn,
                 'title' => $conversation->title,
+                'model' => $usedModel,
+                'dropped' => $dropped,
+                'truncated' => $truncated,
             ], JSON_UNESCAPED_UNICODE)."\n\n";
             flush();
         }, 200, [
@@ -179,5 +267,80 @@ class ChatStreamController extends Controller
             'Connection' => 'keep-alive',
             'X-Accel-Buffering' => 'no',
         ]);
+    }
+
+    /**
+     * Ukuran context window model terpilih, bila provider melaporkannya.
+     */
+    private function contextWindow(AiManager $ai, User $user, string $model): ?int
+    {
+        try {
+            foreach ($ai->catalog($user) as $option) {
+                if ($option['id'] === $model) {
+                    return $option['context'] ?? null;
+                }
+            }
+        } catch (Throwable) {
+            // Tanpa info ukuran konteks, pemanggil memakai anggaran cadangan.
+        }
+
+        return null;
+    }
+
+    /**
+     * Menyimpan potongan jawaban secara berkala agar jawaban tidak hilang bila
+     * tab ditutup atau provider gagal di tengah jalan.
+     */
+    private function checkpoint(int $conversationId, ?Message $partial, string $content, string $model, bool $force = false): ?Message
+    {
+        if ($content === '' || (! $force && $partial instanceof Message && $partial->content === $content)) {
+            return $partial;
+        }
+
+        if ($partial instanceof Message) {
+            $partial->update(['content' => $content, 'model_slug' => $model]);
+
+            return $partial;
+        }
+
+        $conversation = Conversation::query()->find($conversationId);
+
+        if (! $conversation instanceof Conversation) {
+            return null;
+        }
+
+        return $conversation->messages()->create([
+            'role' => 'assistant',
+            'content' => $content,
+            'model_slug' => $model,
+        ]);
+    }
+
+    /**
+     * Model pilihan pengguna lalu alternatif dari katalog untuk fallback.
+     *
+     * @return array<int, string>
+     */
+    private function candidateModels(AiManager $ai, User $user, string $primary): array
+    {
+        $candidates = [$primary];
+
+        try {
+            $alternatives = $ai->catalog($user);
+        } catch (Throwable) {
+            $alternatives = [];
+        }
+
+        foreach ($alternatives as $alternative) {
+            if (count($candidates) >= self::MAX_MODEL_ATTEMPTS) {
+                break;
+            }
+
+            if ($alternative['kind'] === 'chat' && ! in_array($alternative['id'], $candidates, true)) {
+                $candidates[] = $alternative['id'];
+            }
+        }
+
+        return $candidates;
     }
 }

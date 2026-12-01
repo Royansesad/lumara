@@ -1,11 +1,11 @@
 import { Head, Link, usePage } from '@inertiajs/react';
-import { ArrowUp, ChevronDown, ChevronUp, Copy, Download, MoreVertical, PanelLeft, Plus, Search, Sparkles, X } from 'lucide-react';
+import { ArrowUp, ChevronDown, ChevronUp, Copy, Download, Menu, MoreVertical, PanelLeft, Plus, Search, Share2, Sparkles, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { AttachmentChips, AttachmentPicker } from '@/components/lumara/attachment-picker';
 import { api, streamChat } from '@/lib/api';
 import { type Attachment, buildPrompt } from '@/lib/attachments';
-import { htmlDocument, isHtmlArtifact, splitContent } from '@/lib/code-blocks';
+import { highlightCode, htmlDocument, isHtmlArtifact, splitContent } from '@/lib/code-blocks';
 import { cn } from '@/lib/utils';
 import type { ChatMessage, ConversationDetail, ConversationSummary, ModelOption, WorkspaceSummary } from '@/types/lumara';
 
@@ -16,6 +16,7 @@ type Props = {
     catalog: ModelOption[];
     defaultModel: string;
     providerReady: boolean;
+    showUsage: boolean;
 };
 
 const tujuan = [
@@ -57,12 +58,14 @@ function timeLabel(value: string | null): string {
     return new Date(value).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }).replace(':', '.') + ' WIB';
 }
 
-export default function ChatShow({ conversation, conversations, catalog, defaultModel, providerReady }: Props) {
+export default function ChatShow({ conversation, conversations, catalog, defaultModel, providerReady, showUsage }: Props) {
     const page = usePage<{ workspace: WorkspaceSummary; auth: { user: { name: string } } }>();
     const userName = page.props.auth.user.name;
     const [messages, setMessages] = useState<ChatMessage[]>(conversation.messages);
     const [prompt, setPrompt] = useState('');
     const [streaming, setStreaming] = useState(false);
+    const [status, setStatus] = useState(conversation.status);
+    const [contextNotice, setContextNotice] = useState<string | null>(null);
     const [model, setModel] = useState(conversation.model_slug ?? defaultModel);
     const [mode, setMode] = useState(conversation.mode);
     const [search, setSearch] = useState('');
@@ -70,6 +73,9 @@ export default function ChatShow({ conversation, conversations, catalog, default
     const [attachments, setAttachments] = useState<Attachment[]>([]);
     const [artifactIndex, setArtifactIndex] = useState<number | null>(null);
     const [artifactOpen, setArtifactOpen] = useState(true);
+    const [mobileNav, setMobileNav] = useState(false);
+    const [mobileArtifacts, setMobileArtifacts] = useState(false);
+    const [shareToken, setShareToken] = useState(conversation.share_token);
     const scrollRef = useRef<HTMLDivElement>(null);
     const autoStarted = useRef(false);
 
@@ -127,16 +133,46 @@ export default function ChatShow({ conversation, conversations, catalog, default
                     return next;
                 });
             },
-            onDone: () => {
-                setMessages((current) => current.map((message) => (message.id === 0 ? { ...message, id: Date.now() } : message)));
+            onFallback: ({ message, model: nextModel }) => {
+                toast.info(`${message} Beralih ke ${nextModel}.`);
+                setModel(nextModel);
+                setMessages((current) => current.map((item) => (item.id === 0 ? { ...item, model_slug: nextModel } : item)));
             },
-            onError: (message) => {
+            onDone: (payload) => {
+                setStatus('selesai');
+
+                if (payload.model) {
+                    setModel(payload.model);
+                }
+
+                const notes: string[] = [];
+
+                if ((payload.dropped ?? 0) > 0) {
+                    notes.push(`${payload.dropped} pesan lama tidak dikirim ke model`);
+                }
+
+                if ((payload.truncated ?? 0) > 0) {
+                    notes.push(`${payload.truncated} pesan panjang dipotong bagian tengahnya`);
+                }
+
+                setContextNotice(notes.length > 0 ? `Konteks disesuaikan: ${notes.join('; ')}.` : null);
+
+                setMessages((current) => current.map((message) => (message.id === 0 ? { ...message, id: Date.now(), model_slug: payload.model ?? message.model_slug } : message)));
+            },
+            onError: (message, partial) => {
                 toast.error(message);
-                setMessages((current) => current.filter((message) => message.id !== 0));
+                setStatus('error');
+
+                if (partial) {
+                    setMessages((current) => current.map((item) => (item.id === 0 ? { ...item, id: Date.now() } : item)));
+                } else {
+                    setMessages((current) => current.filter((item) => item.id !== 0));
+                }
             },
             });
         } catch {
             toast.error('Koneksi streaming terputus. Muat ulang halaman untuk melihat jawaban yang tersimpan.');
+            setStatus('error');
             setMessages((current) => current.map((message) => (message.id === 0 ? { ...message, id: Date.now() } : message)));
         } finally {
             setStreaming(false);
@@ -154,6 +190,27 @@ export default function ChatShow({ conversation, conversations, catalog, default
         }
     }, [conversation.status, lastMessage, providerReady, streaming]);
 
+    const share = async () => {
+        try {
+            const result = await api.post<{ token: string }>(`/chat/${conversation.uuid}/bagikan`, {});
+            setShareToken(result.token);
+            await copyText(`${window.location.origin}/bagikan/${result.token}`);
+            toast.success('Tautan baca-saja disalin ke clipboard.');
+        } catch {
+            toast.error('Gagal membuat tautan bagikan.');
+        }
+    };
+
+    const revokeShare = async () => {
+        try {
+            await api.del(`/chat/${conversation.uuid}/bagikan`);
+            setShareToken(null);
+            toast.success('Tautan bagikan dicabut.');
+        } catch {
+            toast.error('Gagal mencabut tautan bagikan.');
+        }
+    };
+
     const switchMode = (nextMode: string) => {
         setMode(nextMode);
         void api.patch(`/chat/${conversation.uuid}`, { mode: nextMode });
@@ -164,9 +221,22 @@ export default function ChatShow({ conversation, conversations, catalog, default
     return (
         <>
             <Head title={conversation.title} />
-            <div className={cn('grid gap-3 xl:grid-cols-[236px_minmax(0,1fr)_318px]', !artifactOpen && 'xl:grid-cols-[236px_minmax(0,1fr)]')}>
-                <aside className="hidden flex-col rounded-[18px] border border-border bg-card p-3 xl:flex">
-                    <Link href="/chat" className="inline-flex items-center justify-between rounded-xl bg-ink px-3.5 py-2.5 text-[12px] font-medium text-white dark:bg-white dark:text-ink">
+            <div className="-mx-4 -mb-12 -mt-6 flex h-[calc(100vh-72px)] min-h-[520px] overflow-hidden lg:-mx-9 lg:-mt-7">
+                {mobileNav && <button type="button" aria-label="Tutup daftar percakapan" onClick={() => setMobileNav(false)} className="fixed inset-0 z-40 bg-ink/40 backdrop-blur-sm xl:hidden" />}
+
+                <aside
+                    className={cn(
+                        'min-h-0 w-[268px] shrink-0 flex-col overflow-hidden border-r border-border bg-card px-3 py-3',
+                        mobileNav ? 'fixed inset-y-0 left-0 z-50 flex w-[86%] max-w-[320px]' : 'hidden xl:flex',
+                    )}
+                >
+                    <div className="mb-2 flex items-center justify-between xl:hidden">
+                        <p className="text-[11px] font-semibold">Percakapan</p>
+                        <button type="button" onClick={() => setMobileNav(false)} aria-label="Tutup" className="grid size-7 place-items-center rounded-lg border border-border">
+                            <X className="size-3.5" />
+                        </button>
+                    </div>
+                    <Link href="/chat" onClick={() => setMobileNav(false)} className="inline-flex items-center justify-between rounded-xl bg-ink px-3.5 py-2.5 text-[12px] font-medium text-white dark:bg-white dark:text-ink">
                         <span className="inline-flex items-center gap-2"><Plus className="size-3.5" />Percakapan Baru</span>
                         <Sparkles className="size-3.5 text-violet-soft" />
                     </Link>
@@ -180,7 +250,7 @@ export default function ChatShow({ conversation, conversations, catalog, default
                         />
                     </div>
 
-                    <div className="lumara-scroll mt-3 max-h-[calc(100vh-330px)] flex-1 space-y-3 overflow-y-auto pr-0.5">
+                    <div className="lumara-scroll mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto pr-0.5">
                         {groups.map((group) => (
                             <div key={group.label}>
                                 <p className="px-1 text-[8.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground/80">{group.label}</p>
@@ -192,6 +262,7 @@ export default function ChatShow({ conversation, conversations, catalog, default
                                             <Link
                                                 key={item.uuid}
                                                 href={`/chat/${item.uuid}`}
+                                                onClick={() => setMobileNav(false)}
                                                 className={cn(
                                                     'group flex items-center gap-2 rounded-lg px-2 py-2 text-[11.5px] transition',
                                                     active ? 'bg-card font-medium text-foreground shadow-[0_8px_24px_-18px_rgba(17,17,19,0.6)] ring-1 ring-border' : 'text-foreground/65 hover:bg-secondary/60',
@@ -225,28 +296,49 @@ export default function ChatShow({ conversation, conversations, catalog, default
                     </div>
                 </aside>
 
-                <section className="flex flex-col overflow-hidden rounded-[18px] border border-border bg-card xl:h-[calc(100vh-150px)] xl:min-h-[540px]">
-                    <div className="flex flex-wrap items-start justify-between gap-2 px-4 pt-4">
-                        <div className="flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2">
-                            <span className="grid size-7 place-items-center rounded-lg bg-violet-soft"><Sparkles className="size-3.5 text-accent-foreground" /></span>
-                            <div className="leading-tight">
-                                <p className="text-[10px] font-semibold">Assistant</p>
-                                <p className="text-[9px] text-muted-foreground">v2.6</p>
-                                <p className="text-[9px] font-medium text-emerald-600">Online</p>
+                <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 px-4 pb-1 pt-4">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                            <button type="button" onClick={() => setMobileNav(true)} aria-label="Daftar percakapan" className="grid size-8 place-items-center rounded-lg border border-border bg-card xl:hidden">
+                                <Menu className="size-3.5" />
+                            </button>
+                            <button type="button" onClick={() => setMobileArtifacts(true)} aria-label="Panel artefak" className="grid size-8 place-items-center rounded-lg border border-border bg-card xl:hidden">
+                                <PanelLeft className="size-3.5" />
+                            </button>
+
+                            <div className="flex items-center gap-2 rounded-xl border border-border bg-card px-2.5 py-1.5">
+                                <span className="grid size-6 place-items-center rounded-md bg-violet-soft"><Sparkles className="size-3 text-accent-foreground" /></span>
+                                <div className="leading-tight">
+                                    <p className="text-[9.5px] font-semibold">Assistant</p>
+                                    <p className="text-[8.5px] text-muted-foreground">v2.6 · <span className="font-medium text-emerald-600">Online</span></p>
+                                </div>
                             </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5">
-                            <div className="flex items-center gap-0.5 rounded-lg bg-secondary/70 p-0.5">
-                                <span className="rounded-md bg-card px-2.5 py-1.5 text-[10.5px] font-medium shadow-sm">Sesi Aktif</span>
-                                <span className="cursor-default px-2.5 py-1.5 text-[10.5px] text-muted-foreground/70">Menulis...</span>
-                                <span className="cursor-default px-2.5 py-1.5 text-[10.5px] text-muted-foreground/70">Error Respons</span>
+                        <div className="flex shrink-0 items-center gap-1">
+                            <div className="hidden items-center gap-0.5 rounded-lg bg-secondary/70 p-0.5 text-[9px] sm:flex">
+                                <span className="rounded-md bg-card px-1.5 py-1 font-medium shadow-sm">Sesi Aktif</span>
+                                <span className="cursor-default px-1.5 py-1 text-muted-foreground/70">Menulis...</span>
+                                <span className="cursor-default px-1.5 py-1 text-muted-foreground/70">Error Respons</span>
                             </div>
+                            <button
+                                type="button"
+                                onClick={() => void (shareToken ? revokeShare() : share())}
+                                className={cn(
+                                    'grid size-8 place-items-center rounded-lg border transition',
+                                    shareToken ? 'border-violet/40 bg-violet-soft text-accent-foreground' : 'border-border hover:bg-secondary/60',
+                                )}
+                                aria-label={shareToken ? 'Cabut tautan bagikan' : 'Bagikan percakapan'}
+                                title={shareToken ? 'Cabut tautan bagikan' : 'Buat tautan baca-saja'}
+                            >
+                                <Share2 className="size-3.5" />
+                            </button>
+
                             <button
                                 type="button"
                                 onClick={() => setArtifactOpen((current) => !current)}
                                 className={cn(
-                                    'hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[10.5px] font-medium transition xl:inline-flex',
+                                    'hidden items-center gap-1 rounded-lg border px-2 py-1.5 text-[10px] font-medium transition xl:inline-flex',
                                     artifactOpen ? 'border-violet/40 bg-violet-soft text-accent-foreground' : 'border-border hover:bg-secondary/60',
                                 )}
                                 aria-pressed={artifactOpen}
@@ -258,15 +350,15 @@ export default function ChatShow({ conversation, conversations, catalog, default
                         </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 px-4 pt-4">
-                        <span className="text-[8.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Tujuan</span>
+                    <div className="flex flex-wrap items-center gap-1.5 px-4 pb-2 pt-2">
+                        <span className="text-[8px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Tujuan</span>
                         {tujuan.map((item) => (
                             <button
                                 key={item.key}
                                 type="button"
                                 onClick={() => switchMode(item.key)}
                                 className={cn(
-                                    'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10.5px] transition',
+                                    'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] transition',
                                     mode === item.key ? 'bg-ink font-medium text-white dark:bg-white dark:text-ink' : 'border border-border text-foreground/70 hover:text-foreground',
                                 )}
                             >
@@ -276,7 +368,7 @@ export default function ChatShow({ conversation, conversations, catalog, default
                         ))}
                     </div>
 
-                    <div ref={scrollRef} className="lumara-scroll min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5">
+                    <div ref={scrollRef} className="lumara-scroll min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-6 lg:px-7">
                         {messages.length === 0 && (
                             <div className="mx-auto max-w-sm py-10 text-center">
                                 <span className="mx-auto grid size-11 place-items-center rounded-2xl bg-violet-soft"><Sparkles className="size-4 text-accent-foreground" /></span>
@@ -314,11 +406,21 @@ export default function ChatShow({ conversation, conversations, catalog, default
                                         <p className="text-[11px]">
                                             <span className="font-semibold">Lumara AI</span>
                                             <span className="ml-1.5 text-muted-foreground">{message.model_slug ?? model} · {timeLabel(message.created_at)}</span>
+                                            {showUsage && (message.tokens !== null || message.latency_ms) && (
+                                                <span className="ml-1.5 text-muted-foreground">
+                                                    · {[
+                                                        message.latency_ms ? `${(message.latency_ms / 1000).toFixed(1).replace('.', ',')} dtk` : null,
+                                                        message.tokens ? `${formatTokens(message.tokens)} token` : null,
+                                                    ]
+                                                        .filter(Boolean)
+                                                        .join(' · ')}
+                                                </span>
+                                            )}
                                         </p>
                                         <div className="mt-2 space-y-3">
                                             {splitContent(message.content).map((part, index) =>
                                                 part.type === 'code' ? (
-                                                    <CodeCard key={index} language={part.language} code={part.content} />
+                                                    <CodeCard key={index} language={part.language} code={part.content} live={message.id === 0} />
                                                 ) : (
                                                     <p key={index} className="whitespace-pre-wrap text-[14px] leading-[1.75] text-foreground/90">{part.content}</p>
                                                 ),
@@ -331,8 +433,25 @@ export default function ChatShow({ conversation, conversations, catalog, default
                         ))}
                     </div>
 
-                    <div className="border-t border-border bg-card/70 p-2.5">
-                        <div className="rounded-[16px] border border-border bg-card p-2.5 shadow-[0_16px_44px_-36px_rgba(17,17,19,0.6)]">
+                    {!streaming && status !== 'selesai' && lastMessage?.role === 'assistant' && (
+                        <div className="flex flex-wrap items-center gap-2 border-t border-border bg-amber-50/70 px-4 py-2 text-[10.5px] text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+                            <span>Jawaban terakhir tersimpan sebagian.</span>
+                            <button
+                                type="button"
+                                onClick={() => void send('Lanjutkan jawaban dari bagian terakhir. Jangan ulangi teks yang sudah ditulis.')}
+                                className="rounded-full bg-amber-600 px-2.5 py-1 text-[10px] font-medium text-white transition hover:bg-amber-700"
+                            >
+                                Lanjutkan jawaban
+                            </button>
+                        </div>
+                    )}
+
+                    {contextNotice && (
+                        <p className="border-t border-border px-4 py-1.5 text-[9.5px] text-muted-foreground">{contextNotice}</p>
+                    )}
+
+                    <div className="bg-background px-3 pb-3 pt-2">
+                        <div className="rounded-[18px] border border-border bg-card p-2.5 shadow-[0_18px_44px_-30px_rgba(17,17,19,0.45)]">
                             <textarea
                                 value={prompt}
                                 onChange={(event) => setPrompt(event.target.value)}
@@ -390,8 +509,15 @@ export default function ChatShow({ conversation, conversations, catalog, default
                     </div>
                 </section>
 
+                {artifactOpen && mobileArtifacts && <button type="button" aria-label="Tutup panel artefak" onClick={() => setMobileArtifacts(false)} className="fixed inset-0 z-40 bg-ink/40 backdrop-blur-sm xl:hidden" />}
+
                 {artifactOpen && (
-                    <aside className="hidden min-h-0 flex-col rounded-[18px] border border-border bg-card xl:flex">
+                    <aside
+                        className={cn(
+                            'min-h-0 w-[380px] shrink-0 flex-col overflow-hidden border-l border-border bg-card',
+                            mobileArtifacts ? 'fixed inset-y-0 right-0 z-50 flex w-[92%] max-w-[380px]' : 'hidden xl:flex',
+                        )}
+                    >
                         <div className="flex items-center justify-between gap-1 border-b border-border px-3 py-2.5">
                             <div className="flex items-center gap-0.5 rounded-lg bg-secondary/70 p-0.5">
                                 <button
@@ -434,7 +560,10 @@ export default function ChatShow({ conversation, conversations, catalog, default
                                     type="button"
                                     className="grid size-6 place-items-center rounded-md hover:bg-secondary"
                                     aria-label="Tutup"
-                                    onClick={() => setArtifactOpen(false)}
+                                    onClick={() => {
+                                        setArtifactOpen(false);
+                                        setMobileArtifacts(false);
+                                    }}
                                 >
                                     <X className="size-3.5" />
                                 </button>
@@ -476,7 +605,7 @@ export default function ChatShow({ conversation, conversations, catalog, default
                                 </div>
 
                                 {panel === 'code' ? (
-                                    <pre className="lumara-scroll flex-1 overflow-auto px-3 py-3 font-mono text-[10.5px] leading-[1.85]">
+                                    <pre className="lumara-scroll min-h-0 flex-1 overflow-auto px-3 py-3 font-mono text-[10.5px] leading-[1.85]">
                                         {activeArtifact.code.split('\n').map((line, index) => (
                                             <div key={index} className="flex gap-3">
                                                 <span className="w-5 shrink-0 select-none text-right text-muted-foreground/40">{index + 1}</span>
@@ -490,7 +619,7 @@ export default function ChatShow({ conversation, conversations, catalog, default
                                         title={`Pratinjau ${activeArtifact.fileName}`}
                                         sandbox="allow-scripts"
                                         srcDoc={htmlDocument(activeArtifact.code)}
-                                        className="min-h-[420px] w-full flex-1 border-0 bg-white"
+                                        className="min-h-0 w-full flex-1 border-0 bg-white"
                                     />
                                 ) : (
                                     <div className="lumara-scroll flex-1 overflow-y-auto px-4 py-4 text-[11.5px] leading-6 text-foreground/80">
@@ -514,9 +643,11 @@ export default function ChatShow({ conversation, conversations, catalog, default
 
 const COLLAPSE_LINE_LIMIT = 16;
 
-function CodeCard({ language, code }: { language: string; code: string }) {
+function CodeCard({ language, code, live = false }: { language: string; code: string; live?: boolean }) {
     const [copied, setCopied] = useState(false);
     const [expanded, setExpanded] = useState(false);
+    // Saat streaming, sorotan ditunda agar highlight.js tidak berjalan tiap token.
+    const highlighted = useMemo(() => (live ? null : highlightCode(code, language)), [code, language, live]);
     const lineCount = code.split('\n').length;
     const collapsible = lineCount > COLLAPSE_LINE_LIMIT || code.length > 1200;
     const collapsed = collapsible && !expanded;
@@ -529,7 +660,7 @@ function CodeCard({ language, code }: { language: string; code: string }) {
     };
 
     return (
-        <div className="relative overflow-hidden rounded-[14px] bg-[#111114] text-[#e8e8ee]">
+        <div className="lumara-code relative overflow-hidden rounded-[14px] bg-[#111114] text-[#e8e8ee]">
             <div className="flex items-center gap-2 px-3 py-2">
                 <span className="size-2 rounded-full bg-[#ff5f57]" />
                 <span className="size-2 rounded-full bg-[#febc2e]" />
@@ -546,7 +677,11 @@ function CodeCard({ language, code }: { language: string; code: string }) {
             </div>
             <div className={cn('relative', collapsed && 'max-h-[240px] overflow-hidden')}>
                 <pre className="lumara-scroll overflow-x-auto px-4 pb-4 pt-2 font-mono text-[11px] leading-[1.75] text-white/85">
-                    <code>{code}</code>
+                    {highlighted === null ? (
+                        <code>{code}</code>
+                    ) : (
+                        <code dangerouslySetInnerHTML={{ __html: highlighted }} />
+                    )}
                 </pre>
                 {collapsed && <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[#111114] to-transparent" />}
             </div>

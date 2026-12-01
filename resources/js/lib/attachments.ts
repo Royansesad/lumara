@@ -1,3 +1,5 @@
+import { csrfHeaders } from '@/lib/api';
+
 export type Attachment = {
     name: string;
     size: number;
@@ -6,7 +8,7 @@ export type Attachment = {
 };
 
 /** Batas karakter per berkas agar satu pesan tetap masuk akal untuk model. */
-export const MAX_ATTACHMENT_CHARS = 20_000;
+export const MAX_ATTACHMENT_CHARS = 120_000;
 
 const TEXT_MIME_TYPES = new Set([
     'application/json',
@@ -71,12 +73,16 @@ function extensionOf(name: string): string {
     return parts.length > 1 ? (parts.pop() ?? '') : '';
 }
 
+const SERVER_EXTENSIONS = new Set(['docx', 'pdf']);
+
 export function isSupportedFile(file: File): boolean {
     if (file.type.startsWith('text/') || TEXT_MIME_TYPES.has(file.type)) {
         return true;
     }
 
-    return TEXT_EXTENSIONS.has(extensionOf(file.name));
+    const extension = extensionOf(file.name);
+
+    return TEXT_EXTENSIONS.has(extension) || SERVER_EXTENSIONS.has(extension);
 }
 
 export function formatSize(bytes: number): string {
@@ -91,7 +97,39 @@ export function formatSize(bytes: number): string {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+async function readOnServer(file: File): Promise<Attachment> {
+    const form = new FormData();
+    form.append('file', file);
+
+    const response = await fetch('/api/lampiran', {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', ...csrfHeaders() },
+        credentials: 'same-origin',
+        body: form,
+    });
+
+    const payload = (await response.json().catch(() => ({}))) as { name?: string; content?: string; truncated?: boolean; message?: string };
+
+    if (!response.ok) {
+        throw new Error(payload.message ?? 'Berkas gagal dibaca di server.');
+    }
+
+    return {
+        name: payload.name ?? file.name,
+        size: file.size,
+        content: payload.content ?? '',
+        truncated: Boolean(payload.truncated),
+    };
+}
+
 export async function readAttachment(file: File): Promise<Attachment> {
+    const extension = extensionOf(file.name);
+
+    // Dokumen biner dan berkas besar diekstrak di server (DOCX/teks besar).
+    if (SERVER_EXTENSIONS.has(extension) || file.size > 1_000_000) {
+        return readOnServer(file);
+    }
+
     const text = await file.text();
     const truncated = text.length > MAX_ATTACHMENT_CHARS;
 

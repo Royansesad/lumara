@@ -69,10 +69,24 @@ export const api = {
     del: <T>(url: string, body?: unknown) => request<T>('DELETE', url, body),
 };
 
+type StreamEvent = {
+    delta?: string;
+    message?: string;
+    tokens?: number;
+    title?: string;
+    model?: string;
+    partial?: boolean;
+    dropped?: number;
+    truncated?: number;
+};
+
+type DonePayload = { tokens: number; title: string; model?: string; dropped?: number; truncated?: number };
+
 type StreamHandlers = {
     onDelta: (delta: string) => void;
-    onDone: (payload: { tokens: number; title: string }) => void;
-    onError: (message: string) => void;
+    onDone: (payload: DonePayload) => void;
+    onError: (message: string, partial?: boolean) => void;
+    onFallback?: (payload: { message: string; model: string }) => void;
 };
 
 export async function streamChat(url: string, body: unknown, handlers: StreamHandlers): Promise<void> {
@@ -119,17 +133,35 @@ export async function streamChat(url: string, body: unknown, handlers: StreamHan
             return;
         }
 
-        const payload = JSON.parse(data) as { delta?: string; message?: string; tokens?: number; title?: string };
+        let payload: StreamEvent;
+
+        try {
+            payload = JSON.parse(data) as StreamEvent;
+        } catch {
+            // Potongan event yang terbelah antar-chunk bukan kesalahan fatal.
+            return;
+        }
+
+        if (event === 'fallback') {
+            handlers.onFallback?.({ message: payload.message ?? '', model: payload.model ?? '' });
+            return;
+        }
 
         if (event === 'error') {
             finished = true;
-            handlers.onError(payload.message ?? 'Provider AI menolak permintaan.');
+            handlers.onError(payload.message ?? 'Provider AI menolak permintaan.', payload.partial === true);
             return;
         }
 
         if (event === 'done') {
             finished = true;
-            handlers.onDone({ tokens: payload.tokens ?? 0, title: payload.title ?? '' });
+            handlers.onDone({
+                tokens: payload.tokens ?? 0,
+                title: payload.title ?? '',
+                model: payload.model,
+                dropped: payload.dropped,
+                truncated: payload.truncated,
+            });
             return;
         }
 

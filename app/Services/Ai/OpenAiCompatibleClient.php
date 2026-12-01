@@ -7,6 +7,7 @@ use App\Services\Ai\Dto\ModelInfo;
 use App\Services\Ai\Dto\ProviderCredentials;
 use App\Services\Ai\Dto\Usage;
 use Generator;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 
@@ -29,6 +30,7 @@ class OpenAiCompatibleClient
         return Http::withToken($this->credentials->apiKey)
             ->withHeaders($headers)
             ->acceptJson()
+            ->connectTimeout(20)
             ->timeout(180);
     }
 
@@ -37,10 +39,14 @@ class OpenAiCompatibleClient
      */
     public function listModels(): array
     {
-        $response = $this->request()->timeout(15)->get($this->credentials->modelsUrl());
+        try {
+            $response = $this->request()->timeout(15)->get($this->credentials->modelsUrl());
+        } catch (ConnectionException $exception) {
+            throw $this->connectionFailure($exception);
+        }
 
         if ($response->failed()) {
-            throw new AiException($this->errorMessage($response->status(), $response->json('error.message')));
+            throw $this->failure($response->status(), $response->json('error.message'));
         }
 
         $models = [];
@@ -74,15 +80,19 @@ class OpenAiCompatibleClient
      */
     public function chat(array $messages, string $model, array $options = []): array
     {
-        $response = $this->request()->post($this->url('chat/completions'), [
-            'model' => $model,
-            'messages' => $messages,
-            'temperature' => $options['temperature'] ?? 0.7,
-            'max_tokens' => $options['max_tokens'] ?? 8192,
-        ]);
+        try {
+            $response = $this->request()->post($this->url('chat/completions'), [
+                'model' => $model,
+                'messages' => $messages,
+                'temperature' => $options['temperature'] ?? 0.7,
+                'max_tokens' => $options['max_tokens'] ?? 8192,
+            ]);
+        } catch (ConnectionException $exception) {
+            throw $this->connectionFailure($exception);
+        }
 
         if ($response->failed()) {
-            throw new AiException($this->errorMessage($response->status(), $response->json('error.message')));
+            throw $this->failure($response->status(), $response->json('error.message'));
         }
 
         return [
@@ -98,20 +108,24 @@ class OpenAiCompatibleClient
      */
     public function streamChat(array $messages, string $model, array $options = []): Generator
     {
-        $response = $this->request()
-            ->withHeaders(['Accept' => 'text/event-stream'])
-            ->withOptions(['stream' => true])
-            ->post($this->url('chat/completions'), [
-                'model' => $model,
-                'messages' => $messages,
-                'temperature' => $options['temperature'] ?? 0.7,
-                'max_tokens' => $options['max_tokens'] ?? 8192,
-                'stream' => true,
-                'stream_options' => ['include_usage' => true],
-            ]);
+        try {
+            $response = $this->request()
+                ->withHeaders(['Accept' => 'text/event-stream'])
+                ->withOptions(['stream' => true])
+                ->post($this->url('chat/completions'), [
+                    'model' => $model,
+                    'messages' => $messages,
+                    'temperature' => $options['temperature'] ?? 0.7,
+                    'max_tokens' => $options['max_tokens'] ?? 8192,
+                    'stream' => true,
+                    'stream_options' => ['include_usage' => true],
+                ]);
+        } catch (ConnectionException $exception) {
+            throw $this->connectionFailure($exception);
+        }
 
         if ($response->failed()) {
-            throw new AiException($this->errorMessage($response->status(), $response->json('error.message')));
+            throw $this->failure($response->status(), $response->json('error.message'));
         }
 
         $body = $response->toPsrResponse()->getBody();
@@ -177,15 +191,25 @@ class OpenAiCompatibleClient
      */
     public function generateImage(string $prompt, array $options = []): array
     {
-        $response = $this->request()->post($this->url('images/generations'), [
-            'model' => $options['model'] ?? 'gpt-image-1',
-            'prompt' => $prompt,
-            'n' => min(4, max(1, (int) ($options['count'] ?? 1))),
-            'size' => $options['size'] ?? '1024x1024',
-        ]);
+        $model = (string) ($options['model'] ?? 'gpt-image-1');
+
+        if ($this->isGeminiImageModel($model)) {
+            return $this->generateGeminiImage($prompt, $options, null);
+        }
+
+        try {
+            $response = $this->request()->timeout(180)->post($this->url('images/generations'), [
+                'model' => $model,
+                'prompt' => $prompt,
+                'n' => min(4, max(1, (int) ($options['count'] ?? 1))),
+                'size' => $options['size'] ?? '1024x1024',
+            ]);
+        } catch (ConnectionException $exception) {
+            throw $this->connectionFailure($exception);
+        }
 
         if ($response->failed()) {
-            throw new AiException($this->errorMessage($response->status(), $response->json('error.message')));
+            throw $this->failure($response->status(), $response->json('error.message'));
         }
 
         $images = [];
@@ -205,9 +229,77 @@ class OpenAiCompatibleClient
         return $images;
     }
 
+    /**
+     * Membuat gambar dari gambar sumber (endpoint OpenAI Images: /images/edits).
+     *
+     * @param  array<string, mixed>  $options
+     * @return array<int, string> base64 payloads or remote URLs
+     */
+    public function editImage(string $imagePath, string $prompt, array $options = []): array
+    {
+        $model = (string) ($options['model'] ?? 'gpt-image-1');
+
+        if ($this->isGeminiImageModel($model)) {
+            return $this->generateGeminiImage($prompt, $options, $imagePath);
+        }
+
+        try {
+            $response = $this->request()
+                ->attach('image', (string) file_get_contents($imagePath), basename($imagePath), [
+                    'Content-Type' => (string) (mime_content_type($imagePath) ?: 'image/png'),
+                ])
+                ->timeout(180)
+                ->post($this->url('images/edits'), [
+                    'model' => $model,
+                    'prompt' => $prompt,
+                    'n' => min(4, max(1, (int) ($options['count'] ?? 1))),
+                    'size' => $options['size'] ?? '1024x1024',
+                ]);
+        } catch (ConnectionException $exception) {
+            throw $this->connectionFailure($exception);
+        }
+
+        if ($response->failed()) {
+            throw $this->failure($response->status(), $response->json('error.message'));
+        }
+
+        $images = [];
+
+        foreach ((array) $response->json('data', []) as $item) {
+            if (is_array($item) && filled($item['b64_json'] ?? null)) {
+                $images[] = (string) $item['b64_json'];
+            } elseif (is_array($item) && filled($item['url'] ?? null)) {
+                $images[] = (string) $item['url'];
+            }
+        }
+
+        if ($images === []) {
+            throw new AiException('Provider tidak mengembalikan gambar dari sketsa.');
+        }
+
+        return $images;
+    }
+
     private function url(string $path): string
     {
         return rtrim($this->credentials->baseUrl, '/').'/'.ltrim($path, '/');
+    }
+
+    private function failure(int $status, ?string $message): AiException
+    {
+        $retryable = in_array($status, [408, 409, 425, 429], true) || $status >= 500;
+
+        return new AiException($this->errorMessage($status, $message), $status, $retryable);
+    }
+
+    private function connectionFailure(ConnectionException $exception): AiException
+    {
+        return new AiException(
+            'Tidak dapat terhubung ke provider AI. Periksa koneksi internet, base URL, dan status provider.',
+            null,
+            true,
+            $exception,
+        );
     }
 
     private function errorMessage(int $status, ?string $message): string
@@ -224,13 +316,116 @@ class OpenAiCompatibleClient
         };
     }
 
+    private function isGeminiImageModel(string $model): bool
+    {
+        return str_contains($this->credentials->baseUrl, 'generativelanguage.googleapis.com')
+            && str_contains(strtolower($model), 'gemini')
+            && str_contains(strtolower($model), 'image');
+    }
+
+    private function geminiNativeBaseUrl(): string
+    {
+        $base = rtrim($this->credentials->baseUrl, '/');
+
+        if (str_ends_with($base, '/openai')) {
+            $base = substr($base, 0, -7);
+        }
+
+        return rtrim($base, '/');
+    }
+
+    /**
+     * @param  array<string, mixed>  $options
+     * @return array<int, string>
+     */
+    private function generateGeminiImage(string $prompt, array $options, ?string $source): array
+    {
+        $model = (string) ($options['model'] ?? 'gemini-2.5-flash-image');
+        $url = $this->geminiNativeBaseUrl().'/models/'.rawurlencode($model).':generateContent';
+
+        $parts = [];
+
+        if ($source !== null && is_file($source)) {
+            $mime = (string) (mime_content_type($source) ?: 'image/png');
+            $parts[] = [
+                'inline_data' => [
+                    'mime_type' => $mime,
+                    'data' => base64_encode((string) file_get_contents($source)),
+                ],
+            ];
+        }
+
+        $parts[] = ['text' => $prompt];
+
+        $generationConfig = [
+            'responseModalities' => ['IMAGE'],
+        ];
+
+        $count = min(4, max(1, (int) ($options['count'] ?? 1)));
+
+        if ($count > 1) {
+            $generationConfig['candidateCount'] = $count;
+        }
+
+        $aspectRatio = (string) ($options['aspect_ratio'] ?? '');
+
+        if ($aspectRatio !== '') {
+            $generationConfig['imageConfig'] = ['aspectRatio' => $aspectRatio];
+        }
+
+        try {
+            $response = Http::withHeaders([
+                'x-goog-api-key' => $this->credentials->apiKey,
+                'Content-Type' => 'application/json',
+            ])
+                ->timeout(180)
+                ->post($url, [
+                    'contents' => [
+                        ['parts' => $parts],
+                    ],
+                    'generationConfig' => $generationConfig,
+                ]);
+        } catch (ConnectionException $exception) {
+            throw $this->connectionFailure($exception);
+        }
+
+        if ($response->failed()) {
+            throw $this->failure($response->status(), $response->json('error.message'));
+        }
+
+        $images = [];
+
+        foreach ((array) $response->json('candidates', []) as $candidate) {
+            foreach ((array) ($candidate['content']['parts'] ?? []) as $part) {
+                if (is_array($part) && filled($part['inlineData']['data'] ?? null)) {
+                    $images[] = (string) $part['inlineData']['data'];
+                } elseif (is_array($part) && filled($part['inline_data']['data'] ?? null)) {
+                    $images[] = (string) $part['inline_data']['data'];
+                }
+            }
+        }
+
+        if ($images === []) {
+            throw new AiException('Provider tidak mengembalikan gambar.');
+        }
+
+        return $images;
+    }
+
     private function guessKind(string $id): string
     {
         return match (true) {
             str_contains($id, 'image'),
+            str_contains($id, 'imagen'),
             str_contains($id, 'dall-e'),
             str_contains($id, 'flux'),
-            str_contains($id, 'stable-diffusion') => 'image',
+            str_contains($id, 'stable-diffusion'),
+            str_contains($id, 'sdxl'),
+            str_contains($id, 'sd3'),
+            str_contains($id, 'ideogram'),
+            str_contains($id, 'recraft'),
+            str_contains($id, 'nano-banana'),
+            str_contains($id, 'midjourney') => 'image',
             str_contains($id, 'embed') => 'embedding',
             str_contains($id, 'audio'),
             str_contains($id, 'tts'),

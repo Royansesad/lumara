@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Mail\Transport\MailjetTransport;
+use App\Services\RealtimeAvailability;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
@@ -27,6 +28,18 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->configureDefaults();
         $this->configureMail();
+        $this->disableUnreachableRealtime();
+    }
+
+    /**
+     * Reverb yang tidak menerima koneksi tidak boleh membuat antrean menyiarkan
+     * event dan mengulanginya terus-menerus.
+     */
+    protected function disableUnreachableRealtime(): void
+    {
+        if (config('broadcasting.default') === 'reverb' && ! app(RealtimeAvailability::class)->enabled()) {
+            config(['broadcasting.default' => 'null']);
+        }
     }
 
     /**

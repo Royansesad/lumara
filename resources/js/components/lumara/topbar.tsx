@@ -1,7 +1,7 @@
 import { Link, usePage } from '@inertiajs/react';
 import { useQuery } from '@tanstack/react-query';
 import { Bell, ChevronDown, Menu, Search, Settings, Sparkles } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { LumaraMark } from '@/components/lumara/logo';
 import {
     DropdownMenu,
@@ -23,7 +23,27 @@ export function LumaraTopbar({ onOpenMenu }: { onOpenMenu?: () => void }) {
     const page = usePage<{ auth: { user: LumaraUser }; unreadNotifications: number }>();
     const user = page.props.auth.user;
     const [open, setOpen] = useState(false);
+    const searchRef = useRef<HTMLInputElement>(null);
     const unread = page.props.unreadNotifications ?? 0;
+
+    useEffect(() => {
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') {
+                return;
+            }
+
+            if (document.documentElement.dataset.quickLauncher !== 'true') {
+                return;
+            }
+
+            event.preventDefault();
+            searchRef.current?.focus();
+        };
+
+        window.addEventListener('keydown', onKeyDown);
+
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, []);
 
     const notifications = useQuery({
         queryKey: ['notifications'],
@@ -57,6 +77,7 @@ export function LumaraTopbar({ onOpenMenu }: { onOpenMenu?: () => void }) {
                 <div className="relative max-w-[440px]">
                     <Sparkles className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-violet/70" />
                     <input
+                        ref={searchRef}
                         name="q"
                         placeholder="Cari proyek, prompt, atau aset... (⌘K)"
                         className="h-10 w-full rounded-xl border border-border bg-card pl-11 pr-14 text-[12.5px] outline-none transition focus:border-violet/40 focus:ring-2 focus:ring-violet/10"

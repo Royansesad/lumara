@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\RealtimeAvailability;
 use App\Services\UsageSummary;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -42,6 +43,9 @@ class HandleInertiaRequests extends Middleware
                 ] : null,
             ],
             'workspace' => $user ? app(UsageSummary::class)->forUser($user) : null,
+            'realtime' => fn (): array => [
+                'enabled' => app(RealtimeAvailability::class)->enabled(),
+            ],
             'unreadNotifications' => $user ? $user->unreadNotifications()->count() : 0,
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
             'flash' => [

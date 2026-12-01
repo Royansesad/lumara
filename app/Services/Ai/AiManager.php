@@ -73,7 +73,7 @@ class AiManager
      */
     public function modelsFor(ProviderCredentials $credentials): array
     {
-        $key = 'provider-models:v2:'.md5($credentials->preset.'|'.$credentials->baseUrl.'|'.substr($credentials->apiKey, -8));
+        $key = $this->modelsCacheKey($credentials);
 
         try {
             /** @var array<int, array<string, mixed>> $rows */
@@ -95,6 +95,19 @@ class AiManager
             fn (array $row): ModelInfo => ModelInfo::fromArray($row),
             array_filter($rows, 'is_array'),
         ));
+    }
+
+    /**
+     * Hapus cache daftar model setelah kredensial provider berubah.
+     */
+    public function forgetModelsFor(ProviderCredentials $credentials): void
+    {
+        Cache::forget($this->modelsCacheKey($credentials));
+    }
+
+    private function modelsCacheKey(ProviderCredentials $credentials): string
+    {
+        return 'provider-models:v2:'.md5($credentials->preset.'|'.$credentials->baseUrl.'|'.substr($credentials->apiKey, -8));
     }
 
     public function defaultModel(User $user): string
@@ -146,14 +159,16 @@ class AiManager
     }
 
     /**
-     * @return array<int, array{id: string, label: string, kind: string, pricing: float}>
+     * @return array<int, array{id: string, label: string, kind: string, pricing: float, context: int|null}>
      */
     public function catalog(User $user): array
     {
         try {
             $credentials = $this->credentialsFor($user);
         } catch (AiException) {
-            return $this->seededCatalog(['platform']);
+            // Tanpa provider pun katalog tetap menampilkan model preset yang terdaftar
+            // agar pemilih model tidak kosong saat onboarding.
+            return $this->seededCatalog(['platform', 'openai', 'openrouter', 'custom']);
         }
 
         $models = $this->modelsFor($credentials);
@@ -164,6 +179,7 @@ class AiManager
                 'label' => $model->label,
                 'kind' => $model->kind,
                 'pricing' => 0.0,
+                'context' => $model->contextWindow,
             ], $models);
         }
 
@@ -172,7 +188,7 @@ class AiManager
 
     /**
      * @param  array<int, string>  $presets
-     * @return array<int, array{id: string, label: string, kind: string, pricing: float}>
+     * @return array<int, array{id: string, label: string, kind: string, pricing: float, context: int|null}>
      */
     private function seededCatalog(array $presets): array
     {
@@ -187,6 +203,7 @@ class AiManager
                 'label' => $model->label,
                 'kind' => $model->kind,
                 'pricing' => (float) $model->input_cost_per_1k,
+                'context' => $model->context_window,
             ])
             ->values()
             ->all();

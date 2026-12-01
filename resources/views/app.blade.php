@@ -1,9 +1,16 @@
 <!DOCTYPE html>
-<html lang="{{ str_replace('_', '-', app()->getLocale()) }}" @class(['dark' => ($appearance ?? 'system') == 'dark'])>
+<html lang="{{ str_replace('_', '-', app()->getLocale()) }}" @class(['dark' => ($appearance ?? 'system') == 'dark']) data-contrast="{{ ($highContrast ?? false) ? 'high' : 'normal' }}" data-quick-launcher="{{ ($quickLauncher ?? true) ? 'true' : 'false' }}">
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="csrf-token" content="{{ csrf_token() }}">
+        <meta name="appearance" content="{{ $appearance ?? 'system' }}">
+        <meta name="accent" content="{{ $accent ?? 'violet' }}">
+        <meta name="density" content="{{ $density ?? 'comfortable' }}">
+        <meta name="reduce-motion" content="{{ ($reduceMotion ?? false) ? 'true' : 'false' }}">
+        <meta name="editor-font" content="{{ $editorFont ?? 'geist' }}">
+        <meta name="high-contrast" content="{{ ($highContrast ?? false) ? 'true' : 'false' }}">
+        <meta name="quick-launcher" content="{{ ($quickLauncher ?? true) ? 'true' : 'false' }}">
 
         {{-- Inline script to detect system dark mode preference and apply it immediately --}}
         <script>

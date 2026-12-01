@@ -21,7 +21,9 @@ class LibraryController extends Controller
 
         return Inertia::render('history/index', [
             'conversations' => $request->user()->conversations()
-                ->when($term !== '', fn ($query) => $query->where('title', 'like', "%{$term}%"))
+                ->when($term !== '', fn ($query) => $query->where(fn ($search) => $search
+                    ->where('title', 'like', "%{$term}%")
+                    ->orWhereHas('messages', fn ($messages) => $messages->where('content', 'like', "%{$term}%"))))
                 ->orderByDesc('last_message_at')
                 ->paginate(10)
                 ->withQueryString()

@@ -3,6 +3,11 @@ import Pusher from 'pusher-js';
 
 let instance: Echo<'reverb'> | null = null;
 
+export function disconnectEcho(): void {
+    instance?.disconnect();
+    instance = null;
+}
+
 export function getEcho(): Echo<'reverb'> | null {
     const key = import.meta.env.VITE_REVERB_APP_KEY as string | undefined;
 

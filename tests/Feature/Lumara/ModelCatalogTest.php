@@ -110,5 +110,7 @@ test('openrouter models are listed with their provider names', function () {
     expect($catalog)->toHaveCount(2)
         ->and($catalog[1]['id'])->toBe('openai/gpt-4o')
         ->and($catalog[1]['label'])->toBe('OpenAI: GPT-4o')
-        ->and($catalog[0]['label'])->toBe('Anthropic: Claude Sonnet 4');
+        ->and($catalog[1]['context'])->toBe(128000)
+        ->and($catalog[0]['label'])->toBe('Anthropic: Claude Sonnet 4')
+        ->and($catalog[0]['context'])->toBeNull();
 });

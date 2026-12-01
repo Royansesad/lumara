@@ -339,3 +339,194 @@
 .lumara-markdown td {
     @apply border border-border px-3 py-2 text-left;
 }
+
+/* Pewarnaan sintaks blok kode chat (highlight.js core). */
+.lumara-code pre code {
+    color: #d7d7e0;
+}
+
+.lumara-code pre code .hljs-comment,
+.lumara-code pre code .hljs-quote {
+    color: #6d6d7a;
+    font-style: italic;
+}
+
+.lumara-code pre code .hljs-keyword,
+.lumara-code pre code .hljs-selector-tag,
+.lumara-code pre code .hljs-literal,
+.lumara-code pre code .hljs-section,
+.lumara-code pre code .hljs-doctag {
+    color: #c792ea;
+}
+
+.lumara-code pre code .hljs-string,
+.lumara-code pre code .hljs-regexp,
+.lumara-code pre code .hljs-addition,
+.lumara-code pre code .hljs-attribute {
+    color: #a8e08a;
+}
+
+.lumara-code pre code .hljs-number,
+.lumara-code pre code .hljs-symbol,
+.lumara-code pre code .hljs-bullet,
+.lumara-code pre code .hljs-link {
+    color: #f7a26c;
+}
+
+.lumara-code pre code .hljs-title,
+.lumara-code pre code .hljs-name {
+    color: #82aaff;
+}
+
+.lumara-code pre code .hljs-attr,
+.lumara-code pre code .hljs-property,
+.lumara-code pre code .hljs-selector-class,
+.lumara-code pre code .hljs-selector-id,
+.lumara-code pre code .hljs-meta {
+    color: #ffcb6b;
+}
+
+.lumara-code pre code .hljs-variable,
+.lumara-code pre code .hljs-template-variable,
+.lumara-code pre code .hljs-params {
+    color: #e6e6ea;
+}
+
+.lumara-code pre code .hljs-built_in,
+.lumara-code pre code .hljs-type {
+    color: #7fdbca;
+}
+
+.lumara-code pre code .hljs-tag,
+.lumara-code pre code .hljs-punctuation {
+    color: #89ddff;
+}
+
+.lumara-code pre code .hljs-deletion {
+    color: #ff8a8a;
+}
+
+.lumara-code pre code .hljs-emphasis {
+    font-style: italic;
+}
+
+.lumara-code pre code .hljs-strong {
+    font-weight: 600;
+}
+
+/* ---------------------------------------------------------------
+   Warna aksen (Pengaturan → Preferensi). Token --color-violet dipakai
+   oleh utility `bg-violet`, `text-violet`, `bg-violet-soft`, dll.
+---------------------------------------------------------------- */
+html[data-accent='emerald'] {
+    --color-violet: #10b981;
+    --color-violet-soft: #dcfce7;
+    --accent-foreground: #047857;
+    --ring: #10b981;
+    --chart-1: #10b981;
+}
+
+html[data-accent='amber'] {
+    --color-violet: #f59e0b;
+    --color-violet-soft: #fef3c7;
+    --accent-foreground: #b45309;
+    --ring: #f59e0b;
+    --chart-1: #f59e0b;
+}
+
+html[data-accent='sky'] {
+    --color-violet: #3b82f6;
+    --color-violet-soft: #dbeafe;
+    --accent-foreground: #1d4ed8;
+    --ring: #3b82f6;
+    --chart-1: #3b82f6;
+}
+
+html[data-accent='rose'] {
+    --color-violet: #ec4899;
+    --color-violet-soft: #fce7f3;
+    --accent-foreground: #be185d;
+    --ring: #ec4899;
+    --chart-1: #ec4899;
+}
+
+html.dark[data-accent='emerald'] {
+    --color-violet-soft: #123a30;
+    --accent-foreground: #6ee7b7;
+}
+
+html.dark[data-accent='amber'] {
+    --color-violet-soft: #3a2a10;
+    --accent-foreground: #fcd34d;
+}
+
+html.dark[data-accent='sky'] {
+    --color-violet-soft: #12263f;
+    --accent-foreground: #93c5fd;
+}
+
+html.dark[data-accent='rose'] {
+    --color-violet-soft: #3b1428;
+    --accent-foreground: #f9a8d4;
+}
+
+html.dark[data-accent='violet'] {
+    --color-violet-soft: #2a2350;
+    --accent-foreground: #c4b5fd;
+}
+
+/* Kepadatan antarmuka. */
+html[data-density='compact'] {
+    --radius: 0.8rem;
+    --radius-xl: 0.95rem;
+    --radius-2xl: 1.2rem;
+}
+
+html[data-density='compact'] main {
+    padding-top: 1rem;
+    padding-bottom: 2rem;
+}
+
+html[data-density='compact'] .space-y-5 > * + * {
+    margin-block-start: 0.9rem;
+}
+
+html[data-density='compact'] .space-y-3 > * + * {
+    margin-block-start: 0.55rem;
+}
+
+/* Kontras tinggi. */
+html[data-contrast='high'] {
+    --muted-foreground: oklch(0.35 0 0);
+    --border: oklch(0.7 0 0);
+    --input: oklch(0.7 0 0);
+    --ring: oklch(0.4 0 0);
+}
+
+html.dark[data-contrast='high'] {
+    --muted-foreground: oklch(0.84 0 0);
+    --border: oklch(0.58 0 0);
+    --input: oklch(0.58 0 0);
+    --ring: oklch(0.72 0 0);
+}
+
+/* Kurangi animasi. */
+html[data-reduce-motion='true'] *,
+html[data-reduce-motion='true'] *::before,
+html[data-reduce-motion='true'] *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+}
+
+/* Font editor. */
+html[data-editor-font='serif'] .lumara-code pre code,
+html[data-editor-font='serif'] textarea {
+    font-family: ui-serif, Georgia, 'Times New Roman', serif;
+}
+
+html[data-editor-font='mono'] .lumara-code pre code,
+html[data-editor-font='mono'] textarea {
+    font-family: ui-monospace, 'SFMono-Regular', 'Consolas', monospace;
+}

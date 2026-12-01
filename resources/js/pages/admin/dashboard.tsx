@@ -7,6 +7,8 @@ type Props = {
     metrics: { requests: number; tokens: number; cost: number; users: number; active_models: number; compute_hours: number };
     distribution: { model: string; total: number; percent: number }[];
     trend: { date: string; tokens: number }[];
+    modelHealth: { model: string; total: number; errors: number; error_rate: number; latency_ms: number }[];
+    readiness: { label: string; ready: boolean; detail: string }[];
     recent: { id: number; user: string; model: string | null; kind: string; tokens: number; cost: number; created_at: string | null }[];
 };
 
@@ -16,7 +18,7 @@ const statTones = [
     { bg: 'bg-[#e0f4ea]', label: 'Efisiensi Cache', note: 'Hemat biaya hingga Rp 9,6 jt.' },
 ];
 
-export default function AdminDashboard({ metrics, distribution, recent }: Props) {
+export default function AdminDashboard({ metrics, distribution, modelHealth, readiness, recent }: Props) {
     const page = usePage<{ auth: { user: { name: string } }; workspace: { percent: number; tokens_used: number; token_limit: number; plan: { name: string } } | null }>();
     const firstName = page.props.auth.user.name.split(' ')[0];
     const workspace = page.props.workspace;
@@ -208,6 +210,42 @@ export default function AdminDashboard({ metrics, distribution, recent }: Props)
                                     </div>
                                 ))}
                                 {distribution.length === 0 && <p className="text-[10.5px] text-muted-foreground">Belum ada data distribusi.</p>}
+                            </div>
+                        </div>
+
+                        <div className="rounded-[16px] border border-border bg-card p-5">
+                            <div className="flex items-start justify-between">
+                                <div>
+                                    <h2 className="text-[14px] font-semibold tracking-[-0.02em]">Kesehatan model & sistem</h2>
+                                    <p className="mt-0.5 text-[10px] text-muted-foreground">7 hari terakhir · galat, latensi, dan kesiapan layanan</p>
+                                </div>
+                                <MoreVertical className="size-4 text-muted-foreground" />
+                            </div>
+
+                            <div className="mt-3 space-y-2">
+                                {modelHealth.map((row) => (
+                                    <div key={row.model} className="flex items-center gap-2 text-[10.5px]">
+                                        <span className="min-w-0 flex-1 truncate">{row.model}</span>
+                                        <span className="text-muted-foreground">{row.total} panggilan</span>
+                                        <span className={cn('pill px-1.5 py-0.5 text-[8.5px]', row.error_rate > 20 ? 'bg-rose text-destructive' : 'bg-mint text-emerald-700')}>
+                                            {row.error_rate}% galat
+                                        </span>
+                                        <span className="w-14 text-right text-muted-foreground">{row.latency_ms} ms</span>
+                                    </div>
+                                ))}
+                                {modelHealth.length === 0 && <p className="text-[10.5px] text-muted-foreground">Belum ada permintaan AI tercatat.</p>}
+                            </div>
+
+                            <div className="mt-4 flex flex-wrap gap-1.5 border-t border-border pt-3">
+                                {readiness.map((item) => (
+                                    <span
+                                        key={item.label}
+                                        title={item.detail}
+                                        className={cn('pill px-2 py-0.5 text-[9px]', item.ready ? 'bg-mint text-emerald-700' : 'bg-rose text-destructive')}
+                                    >
+                                        {item.label}
+                                    </span>
+                                ))}
                             </div>
                         </div>
                     </div>

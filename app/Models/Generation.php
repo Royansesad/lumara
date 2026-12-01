@@ -22,6 +22,7 @@ use Illuminate\Support\Str;
  * @property string|null $model_slug
  * @property string $status
  * @property array<int, string>|null $paths
+ * @property int|null $latency_ms
  * @property string|null $source_path
  * @property string|null $error
  * @property string $cost
@@ -29,7 +30,7 @@ use Illuminate\Support\Str;
  */
 #[Fillable([
     'uuid', 'user_id', 'project_id', 'ai_provider_id', 'prompt', 'negative_prompt', 'style',
-    'aspect_ratio', 'kind', 'count', 'model_slug', 'status', 'paths', 'source_path',
+    'aspect_ratio', 'kind', 'count', 'model_slug', 'status', 'paths', 'latency_ms', 'source_path',
     'error', 'cost', 'is_favorite',
 ])]
 class Generation extends Model

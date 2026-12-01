@@ -1,8 +1,10 @@
 <?php
 
+use App\Http\Controllers\Ai\AttachmentController;
 use App\Http\Controllers\Ai\ChatController;
 use App\Http\Controllers\Ai\ChatStreamController;
 use App\Http\Controllers\Ai\ImageStudioController;
+use App\Http\Controllers\Ai\SharedChatController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\LandingController;
 use App\Http\Controllers\LibraryController;
@@ -13,6 +15,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::get('/', LandingController::class)->name('home');
 Route::get('/paket', PricingController::class)->name('pricing');
+Route::get('bagikan/{token}', SharedChatController::class)->name('chat.shared')->middleware('throttle:60,1');
 
 Route::middleware(['auth', 'verified'])->group(function (): void {
     Route::get('dashboard', DashboardController::class)->name('dashboard');
@@ -23,6 +26,10 @@ Route::middleware(['auth', 'verified'])->group(function (): void {
     Route::patch('chat/{conversation}', [ChatController::class, 'update'])->name('chat.update');
     Route::delete('chat/{conversation}', [ChatController::class, 'destroy'])->name('chat.destroy');
     Route::post('chat/{conversation}/stream', ChatStreamController::class)->name('chat.stream');
+    Route::post('chat/{conversation}/bagikan', [ChatController::class, 'share'])->name('chat.share');
+    Route::delete('chat/{conversation}/bagikan', [ChatController::class, 'unshare'])->name('chat.unshare');
+
+    Route::post('api/lampiran', AttachmentController::class)->name('attachments.store');
 
     Route::get('proyek', [ProjectController::class, 'index'])->name('projects.index');
     Route::post('proyek', [ProjectController::class, 'store'])->name('projects.store');

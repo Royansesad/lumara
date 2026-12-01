@@ -40,8 +40,8 @@ export function AttachmentPicker({ attachments, onChange, buttonClassName, iconC
 
                 onChange([...attachments, ...fresh]);
             }
-        } catch {
-            toast.error('Berkas gagal dibaca. Coba berkas lain.');
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Berkas gagal dibaca. Coba berkas lain.');
         } finally {
             setReading(false);
 
@@ -70,7 +70,7 @@ export function AttachmentPicker({ attachments, onChange, buttonClassName, iconC
                 type="file"
                 multiple
                 hidden
-                accept=".txt,.md,.mdx,.csv,.tsv,.json,.xml,.yaml,.yml,.html,.htm,.css,.scss,.js,.mjs,.cjs,.jsx,.ts,.tsx,.php,.py,.rb,.go,.rs,.java,.kt,.swift,.c,.h,.cpp,.hpp,.cs,.sql,.sh,.bash,.zsh,.env,.ini,.toml,.log,.vue,.svelte,.astro,.twig,text/*,application/json"
+                accept=".txt,.md,.mdx,.csv,.tsv,.json,.xml,.yaml,.yml,.html,.htm,.css,.scss,.js,.mjs,.cjs,.jsx,.ts,.tsx,.php,.py,.rb,.go,.rs,.java,.kt,.swift,.c,.h,.cpp,.hpp,.cs,.sql,.sh,.bash,.zsh,.env,.ini,.toml,.log,.vue,.svelte,.astro,.twig,.docx,.pdf,text/*,application/json"
                 onChange={(event) => void handleFiles(event.target.files)}
             />
         </>

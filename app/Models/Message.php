@@ -12,10 +12,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string $role
  * @property string $content
  * @property int|null $tokens
+ * @property int|null $latency_ms
  * @property string|null $model_slug
  * @property array<string, mixed>|null $meta
  */
-#[Fillable(['conversation_id', 'role', 'content', 'tokens', 'model_slug', 'meta'])]
+#[Fillable(['conversation_id', 'role', 'content', 'tokens', 'latency_ms', 'model_slug', 'meta'])]
 class Message extends Model
 {
     /**

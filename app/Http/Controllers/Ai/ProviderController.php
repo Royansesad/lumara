@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Ai;
 use App\Http\Controllers\Controller;
 use App\Models\AiProvider;
 use App\Services\Ai\AiException;
+use App\Services\Ai\AiManager;
 use App\Services\Ai\Dto\ProviderCredentials;
 use App\Services\Ai\OpenAiCompatibleClient;
 use Illuminate\Http\JsonResponse;
@@ -38,26 +39,30 @@ class ProviderController extends Controller
         ]);
     }
 
-    public function store(Request $request): JsonResponse
+    public function store(Request $request, AiManager $ai): JsonResponse
     {
         $data = $this->validated($request);
         $preset = $data['preset'];
+
+        $isDefault = $request->boolean('is_default')
+            || ! $request->user()->aiProviders()->where('is_default', true)->exists();
 
         $provider = $request->user()->aiProviders()->create([
             'name' => $data['name'],
             'preset' => $preset,
             'base_url' => ($data['base_url'] ?? null) ?: AiProvider::defaultBaseUrl($preset),
             'api_key' => $data['api_key'],
-            'is_default' => $request->boolean('is_default'),
+            'is_default' => $isDefault,
             'enabled' => true,
         ]);
 
         $this->ensureSingleDefault($request, $provider);
+        $ai->forgetModelsFor($this->credentialsFor($provider));
 
         return response()->json(['provider' => ['id' => $provider->id, 'name' => $provider->name]]);
     }
 
-    public function update(Request $request, AiProvider $provider): JsonResponse
+    public function update(Request $request, AiProvider $provider, AiManager $ai): JsonResponse
     {
         abort_unless($provider->user_id === $request->user()->id, 403);
 
@@ -80,13 +85,16 @@ class ProviderController extends Controller
             $this->ensureSingleDefault($request, $provider);
         }
 
+        $ai->forgetModelsFor($this->credentialsFor($provider));
+
         return response()->json(['ok' => true]);
     }
 
-    public function destroy(Request $request, AiProvider $provider): JsonResponse
+    public function destroy(Request $request, AiProvider $provider, AiManager $ai): JsonResponse
     {
         abort_unless($provider->user_id === $request->user()->id, 403);
 
+        $ai->forgetModelsFor($this->credentialsFor($provider));
         $provider->delete();
 
         return response()->json(['deleted' => true]);
@@ -157,6 +165,17 @@ class ProviderController extends Controller
             'api_key' => ['required', 'string', 'max:400'],
             'is_default' => ['nullable', 'boolean'],
         ]);
+    }
+
+    private function credentialsFor(AiProvider $provider): ProviderCredentials
+    {
+        return new ProviderCredentials(
+            providerId: $provider->id,
+            name: $provider->name,
+            preset: $provider->preset,
+            baseUrl: $provider->base_url,
+            apiKey: (string) $provider->api_key,
+        );
     }
 
     private function ensureSingleDefault(Request $request, AiProvider $provider): void

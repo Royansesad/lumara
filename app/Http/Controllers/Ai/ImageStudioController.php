@@ -11,7 +11,6 @@ use App\Services\Ai\AiManager;
 use App\Services\Ai\Dto\ModelInfo;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -136,7 +135,7 @@ class ImageStudioController extends Controller
             'uuid' => $generation->uuid,
             'status' => $generation->status,
             'error' => $generation->error,
-            'images' => collect($generation->paths ?? [])->map(fn (string $path): string => str_starts_with($path, 'http') ? $path : Storage::disk('public')->url($path))->all(),
+            'images' => $generation->imageUrls(),
         ]);
     }
 
@@ -184,7 +183,7 @@ class ImageStudioController extends Controller
                 'model_slug' => $generation->model_slug,
                 'latency_ms' => $generation->latency_ms,
                 'error' => $generation->error,
-                'images' => collect($generation->paths ?? [])->map(fn (string $path): string => str_starts_with($path, 'http') ? $path : Storage::disk('public')->url($path))->all(),
+                'images' => $generation->imageUrls(),
                 'created_at' => $generation->created_at?->toIso8601String(),
             ])
             ->all();

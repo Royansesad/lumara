@@ -8,7 +8,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -120,7 +119,7 @@ class LibraryController extends Controller
                     'kind' => $generation->kind,
                     'aspect_ratio' => $generation->aspect_ratio,
                     'is_favorite' => $generation->is_favorite,
-                    'images' => collect($generation->paths ?? [])->map(fn (string $path): string => str_starts_with($path, 'http') ? $path : Storage::disk('public')->url($path))->all(),
+                    'images' => $generation->imageUrls(),
                     'created_at' => $generation->created_at?->diffForHumans(),
                 ])->all(),
             'counts' => [
@@ -153,7 +152,7 @@ class LibraryController extends Controller
                 ->map(fn (Generation $generation): array => [
                     'uuid' => $generation->uuid,
                     'prompt' => $generation->prompt,
-                    'images' => collect($generation->paths ?? [])->map(fn (string $path): string => str_starts_with($path, 'http') ? $path : Storage::disk('public')->url($path))->all(),
+                    'images' => $generation->imageUrls(),
                 ])->all(),
         ]);
     }

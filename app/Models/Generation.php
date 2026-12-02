@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 /**
@@ -57,6 +58,34 @@ class Generation extends Model
     public function getRouteKeyName(): string
     {
         return 'uuid';
+    }
+
+    /**
+     * URL tiap gambar hasil. Untuk disk lokal URL dibuat relatif terhadap host yang sedang
+     * dipakai, jadi gambar tetap tampil walau APP_URL berbeda dari alamat akses
+     * (mis. APP_URL=localhost:8000 tetapi aplikasi dibuka lewat lumara.test).
+     *
+     * @return array<int, string>
+     */
+    public function imageUrls(): array
+    {
+        return collect($this->paths ?? [])
+            ->map(function (string $path): string {
+                if (str_starts_with($path, 'http')) {
+                    return $path;
+                }
+
+                $url = Storage::disk('public')->url($path);
+
+                if (config('filesystems.disks.public.driver') !== 'local') {
+                    return $url;
+                }
+
+                $relative = parse_url($url, PHP_URL_PATH);
+
+                return is_string($relative) && $relative !== '' ? $relative : $url;
+            })
+            ->all();
     }
 
     /**

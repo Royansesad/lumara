@@ -9,7 +9,9 @@ use App\Services\Ai\Dto\Usage;
 use Generator;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Minimal client for any OpenAI-compatible endpoint (OpenAI, OpenRouter, custom gateways).
@@ -46,7 +48,7 @@ class OpenAiCompatibleClient
         }
 
         if ($response->failed()) {
-            throw $this->failure($response->status(), $response->json('error.message'));
+            throw $this->failure($response->status(), $this->errorDetail($response));
         }
 
         $models = [];
@@ -63,7 +65,7 @@ class OpenAiCompatibleClient
             $models[] = new ModelInfo(
                 id: $id,
                 label: $name !== '' ? $name : str($id)->replace(['-', '_'], ' ')->title()->toString(),
-                kind: $this->guessKind($id),
+                kind: $this->guessKind($id, is_array($model) ? $model : []),
                 contextWindow: is_array($model) ? ($model['context_length'] ?? null) : null,
             );
         }
@@ -92,7 +94,7 @@ class OpenAiCompatibleClient
         }
 
         if ($response->failed()) {
-            throw $this->failure($response->status(), $response->json('error.message'));
+            throw $this->failure($response->status(), $this->errorDetail($response));
         }
 
         return [
@@ -125,7 +127,7 @@ class OpenAiCompatibleClient
         }
 
         if ($response->failed()) {
-            throw $this->failure($response->status(), $response->json('error.message'));
+            throw $this->failure($response->status(), $this->errorDetail($response));
         }
 
         $body = $response->toPsrResponse()->getBody();
@@ -197,40 +199,15 @@ class OpenAiCompatibleClient
             return $this->generateGeminiImage($prompt, $options, null);
         }
 
-        try {
-            $response = $this->request()->timeout(180)->post($this->url('images/generations'), [
-                'model' => $model,
-                'prompt' => $prompt,
-                'n' => min(4, max(1, (int) ($options['count'] ?? 1))),
-                'size' => $options['size'] ?? '1024x1024',
-            ]);
-        } catch (ConnectionException $exception) {
-            throw $this->connectionFailure($exception);
+        if ($this->isOpenRouter()) {
+            return $this->generateOpenRouterImage($prompt, $options, null);
         }
 
-        if ($response->failed()) {
-            throw $this->failure($response->status(), $response->json('error.message'));
-        }
-
-        $images = [];
-
-        foreach ((array) $response->json('data', []) as $item) {
-            if (is_array($item) && filled($item['b64_json'] ?? null)) {
-                $images[] = (string) $item['b64_json'];
-            } elseif (is_array($item) && filled($item['url'] ?? null)) {
-                $images[] = (string) $item['url'];
-            }
-        }
-
-        if ($images === []) {
-            throw new AiException('Provider tidak mengembalikan gambar.');
-        }
-
-        return $images;
+        return $this->generateOpenAiImage($prompt, $options);
     }
 
     /**
-     * Membuat gambar dari gambar sumber (endpoint OpenAI Images: /images/edits).
+     * Membuat gambar dari gambar sumber (sketsa).
      *
      * @param  array<string, mixed>  $options
      * @return array<int, string> base64 payloads or remote URLs
@@ -243,6 +220,47 @@ class OpenAiCompatibleClient
             return $this->generateGeminiImage($prompt, $options, $imagePath);
         }
 
+        if ($this->isOpenRouter()) {
+            return $this->generateOpenRouterImage($prompt, $options, $imagePath);
+        }
+
+        return $this->editOpenAiImage($imagePath, $prompt, $options);
+    }
+
+    /**
+     * OpenAI Images API: POST /images/generations.
+     *
+     * @param  array<string, mixed>  $options
+     * @return array<int, string>
+     */
+    private function generateOpenAiImage(string $prompt, array $options): array
+    {
+        try {
+            $response = $this->request()->timeout(180)->post($this->url('images/generations'), [
+                'model' => $this->normalizeModel((string) ($options['model'] ?? 'gpt-image-1')),
+                'prompt' => $prompt,
+                'n' => $this->imageCount($options),
+                'size' => $options['size'] ?? '1024x1024',
+            ]);
+        } catch (ConnectionException $exception) {
+            throw $this->connectionFailure($exception);
+        }
+
+        if ($response->failed()) {
+            throw $this->failure($response->status(), $this->errorDetail($response));
+        }
+
+        return $this->extractImages($response, 'Provider tidak mengembalikan gambar.');
+    }
+
+    /**
+     * OpenAI Images API: POST /images/edits (multipart).
+     *
+     * @param  array<string, mixed>  $options
+     * @return array<int, string>
+     */
+    private function editOpenAiImage(string $imagePath, string $prompt, array $options): array
+    {
         try {
             $response = $this->request()
                 ->attach('image', (string) file_get_contents($imagePath), basename($imagePath), [
@@ -250,9 +268,9 @@ class OpenAiCompatibleClient
                 ])
                 ->timeout(180)
                 ->post($this->url('images/edits'), [
-                    'model' => $model,
+                    'model' => $this->normalizeModel((string) ($options['model'] ?? 'gpt-image-1')),
                     'prompt' => $prompt,
-                    'n' => min(4, max(1, (int) ($options['count'] ?? 1))),
+                    'n' => $this->imageCount($options),
                     'size' => $options['size'] ?? '1024x1024',
                 ]);
         } catch (ConnectionException $exception) {
@@ -260,24 +278,58 @@ class OpenAiCompatibleClient
         }
 
         if ($response->failed()) {
-            throw $this->failure($response->status(), $response->json('error.message'));
+            throw $this->failure($response->status(), $this->errorDetail($response));
         }
 
-        $images = [];
+        return $this->extractImages($response, 'Provider tidak mengembalikan gambar dari sketsa.');
+    }
 
-        foreach ((array) $response->json('data', []) as $item) {
-            if (is_array($item) && filled($item['b64_json'] ?? null)) {
-                $images[] = (string) $item['b64_json'];
-            } elseif (is_array($item) && filled($item['url'] ?? null)) {
-                $images[] = (string) $item['url'];
-            }
+    /**
+     * OpenRouter Unified Image API: POST /images. Rasio dikirim sebagai aspect_ratio (bukan piksel,
+     * karena sebagian provider menolak size eksplisit) dan sketsa lewat input_references.
+     * Gateway yang belum punya rute ini (404) dialihkan ke rute OpenAI-compatible.
+     *
+     * @param  array<string, mixed>  $options
+     * @return array<int, string>
+     */
+    private function generateOpenRouterImage(string $prompt, array $options, ?string $source): array
+    {
+        $payload = [
+            'model' => (string) ($options['model'] ?? ''),
+            'prompt' => $prompt,
+            'n' => $this->imageCount($options),
+        ];
+
+        $aspectRatio = (string) ($options['aspect_ratio'] ?? '');
+
+        if ($aspectRatio !== '') {
+            $payload['aspect_ratio'] = $aspectRatio;
         }
 
-        if ($images === []) {
-            throw new AiException('Provider tidak mengembalikan gambar dari sketsa.');
+        if ($source !== null && is_file($source)) {
+            $payload['input_references'] = [$this->dataUrl($source)];
         }
 
-        return $images;
+        try {
+            $response = $this->request()->timeout(180)->post($this->url('images'), $payload);
+        } catch (ConnectionException $exception) {
+            throw $this->connectionFailure($exception);
+        }
+
+        if ($response->status() === 404) {
+            return $source !== null
+                ? $this->editOpenAiImage($source, $prompt, $options)
+                : $this->generateOpenAiImage($prompt, $options);
+        }
+
+        if ($response->failed()) {
+            throw $this->failure($response->status(), $this->errorDetail($response));
+        }
+
+        return $this->extractImages(
+            $response,
+            $source !== null ? 'Provider tidak mengembalikan gambar dari sketsa.' : 'Provider tidak mengembalikan gambar.',
+        );
     }
 
     private function url(string $path): string
@@ -336,11 +388,98 @@ class OpenAiCompatibleClient
 
     /**
      * @param  array<string, mixed>  $options
+     */
+    private function imageCount(array $options): int
+    {
+        return min(4, max(1, (int) ($options['count'] ?? 1)));
+    }
+
+    private function isOpenRouter(): bool
+    {
+        return $this->credentials->preset === 'openrouter'
+            || str_contains($this->credentials->baseUrl, 'openrouter.ai');
+    }
+
+    /**
+     * Endpoint /models milik Google mengembalikan id berawalan "models/" yang tidak valid
+     * bila dikirim kembali sebagai nama model.
+     */
+    private function normalizeModel(string $model): string
+    {
+        if (str_contains($this->credentials->baseUrl, 'generativelanguage.googleapis.com') && str_starts_with($model, 'models/')) {
+            return substr($model, 7);
+        }
+
+        return $model;
+    }
+
+    private function dataUrl(string $path): string
+    {
+        return 'data:'.(mime_content_type($path) ?: 'image/png').';base64,'.base64_encode((string) file_get_contents($path));
+    }
+
+    /**
+     * @return array<int, string> base64 payloads or remote URLs
+     */
+    private function extractImages(Response $response, string $emptyMessage): array
+    {
+        $images = [];
+
+        foreach ((array) $response->json('data', []) as $item) {
+            if (is_array($item) && filled($item['b64_json'] ?? null)) {
+                $images[] = (string) $item['b64_json'];
+            } elseif (is_array($item) && filled($item['url'] ?? null)) {
+                $images[] = (string) $item['url'];
+            }
+        }
+
+        if ($images === []) {
+            throw new AiException($emptyMessage);
+        }
+
+        return $images;
+    }
+
+    /**
+     * Pesan error provider sebagai teks. Tidak mengasumsikan error.message selalu string, dan
+     * menyertakan error.metadata.raw milik OpenRouter yang memuat penyebab sebenarnya.
+     */
+    private function errorDetail(Response $response): ?string
+    {
+        $error = $response->json('error');
+
+        $message = match (true) {
+            is_string($error) => $error,
+            is_array($error) => $error['message'] ?? null,
+            default => $response->json('message'),
+        };
+
+        if (is_array($message)) {
+            $message = json_encode($message, JSON_UNESCAPED_UNICODE);
+        }
+
+        $message = is_scalar($message) ? trim((string) $message) : '';
+
+        $raw = is_array($error) ? data_get($error, 'metadata.raw') : null;
+
+        if (is_array($raw)) {
+            $raw = json_encode($raw, JSON_UNESCAPED_UNICODE);
+        }
+
+        if (is_string($raw) && trim($raw) !== '' && ! str_contains($message, $raw)) {
+            $message = trim($message.' ('.str($raw)->limit(300)->toString().')');
+        }
+
+        return $message === '' ? null : $message;
+    }
+
+    /**
+     * @param  array<string, mixed>  $options
      * @return array<int, string>
      */
     private function generateGeminiImage(string $prompt, array $options, ?string $source): array
     {
-        $model = (string) ($options['model'] ?? 'gemini-2.5-flash-image');
+        $model = $this->normalizeModel((string) ($options['model'] ?? 'gemini-2.5-flash-image'));
         $url = $this->geminiNativeBaseUrl().'/models/'.rawurlencode($model).':generateContent';
 
         $parts = [];
@@ -361,59 +500,142 @@ class OpenAiCompatibleClient
             'responseModalities' => ['IMAGE'],
         ];
 
-        $count = min(4, max(1, (int) ($options['count'] ?? 1)));
-
-        if ($count > 1) {
-            $generationConfig['candidateCount'] = $count;
-        }
-
         $aspectRatio = (string) ($options['aspect_ratio'] ?? '');
 
         if ($aspectRatio !== '') {
             $generationConfig['imageConfig'] = ['aspectRatio' => $aspectRatio];
         }
 
-        try {
-            $response = Http::withHeaders([
-                'x-goog-api-key' => $this->credentials->apiKey,
-                'Content-Type' => 'application/json',
-            ])
-                ->timeout(180)
-                ->post($url, [
-                    'contents' => [
-                        ['parts' => $parts],
-                    ],
-                    'generationConfig' => $generationConfig,
-                ]);
-        } catch (ConnectionException $exception) {
-            throw $this->connectionFailure($exception);
+        // Model gambar Gemini menolak candidateCount > 1 ("Multiple candidates is not enabled for
+        // this model"), jadi setiap gambar diminta lewat permintaan tersendiri.
+        $count = $this->imageCount($options);
+        $deadline = microtime(true) + 240;
+        $images = [];
+
+        for ($index = 0; $index < $count; $index++) {
+            if ($images !== [] && microtime(true) > $deadline) {
+                break;
+            }
+
+            try {
+                $response = Http::withHeaders([
+                    'x-goog-api-key' => $this->credentials->apiKey,
+                    'Content-Type' => 'application/json',
+                ])
+                    ->timeout(180)
+                    ->post($url, [
+                        'contents' => [
+                            ['parts' => $parts],
+                        ],
+                        'generationConfig' => $generationConfig,
+                    ]);
+            } catch (ConnectionException $exception) {
+                if ($images !== []) {
+                    Log::warning('Gemini terputus di tengah batch gambar: '.$exception->getMessage());
+
+                    break;
+                }
+
+                throw $this->connectionFailure($exception);
+            }
+
+            if ($response->failed()) {
+                if ($images !== []) {
+                    Log::warning('Gemini menolak sebagian batch gambar ('.$response->status().'): '.$this->errorDetail($response));
+
+                    break;
+                }
+
+                throw $this->failure($response->status(), $this->errorDetail($response));
+            }
+
+            $found = $this->geminiImages($response);
+
+            if ($found === []) {
+                if ($images !== []) {
+                    break;
+                }
+
+                throw new AiException($this->geminiEmptyReason($response));
+            }
+
+            array_push($images, ...$found);
         }
 
-        if ($response->failed()) {
-            throw $this->failure($response->status(), $response->json('error.message'));
-        }
+        return array_slice($images, 0, $count);
+    }
 
+    /**
+     * @return array<int, string> base64 payloads
+     */
+    private function geminiImages(Response $response): array
+    {
         $images = [];
 
         foreach ((array) $response->json('candidates', []) as $candidate) {
+            if (! is_array($candidate)) {
+                continue;
+            }
+
             foreach ((array) ($candidate['content']['parts'] ?? []) as $part) {
-                if (is_array($part) && filled($part['inlineData']['data'] ?? null)) {
-                    $images[] = (string) $part['inlineData']['data'];
-                } elseif (is_array($part) && filled($part['inline_data']['data'] ?? null)) {
-                    $images[] = (string) $part['inline_data']['data'];
+                // Gambar "thought" adalah draf internal model, bukan hasil akhir.
+                if (! is_array($part) || ($part['thought'] ?? false) === true) {
+                    continue;
+                }
+
+                $data = $part['inlineData']['data'] ?? $part['inline_data']['data'] ?? null;
+
+                if (filled($data)) {
+                    $images[] = (string) $data;
                 }
             }
-        }
-
-        if ($images === []) {
-            throw new AiException('Provider tidak mengembalikan gambar.');
         }
 
         return $images;
     }
 
-    private function guessKind(string $id): string
+    /**
+     * Jelaskan kenapa Gemini tidak memberi gambar (diblokir, ditolak, atau hanya membalas teks).
+     */
+    private function geminiEmptyReason(Response $response): string
     {
+        $reason = collect([
+            $response->json('promptFeedback.blockReason'),
+            $response->json('candidates.0.finishReason'),
+        ])->filter(fn ($value): bool => is_string($value) && $value !== '')->implode(', ');
+
+        $text = collect((array) $response->json('candidates.0.content.parts', []))
+            ->map(fn ($part): mixed => is_array($part) ? ($part['text'] ?? null) : null)
+            ->filter(fn ($value): bool => is_string($value) && trim($value) !== '')
+            ->implode(' ');
+
+        $message = 'Gemini tidak mengembalikan gambar';
+
+        if ($reason !== '') {
+            $message .= " (alasan: {$reason})";
+        }
+
+        if ($text !== '') {
+            $message .= ': '.str($text)->limit(240)->toString();
+        }
+
+        return $message.'.';
+    }
+
+    /**
+     * @param  array<string, mixed>  $model  entri mentah dari endpoint /models
+     */
+    private function guessKind(string $id, array $model = []): string
+    {
+        // Provider seperti OpenRouter melaporkan modalitas keluaran secara eksplisit.
+        $outputs = data_get($model, 'architecture.output_modalities');
+
+        if (is_array($outputs) && in_array('image', $outputs, true)) {
+            return 'image';
+        }
+
+        $id = strtolower($id);
+
         return match (true) {
             str_contains($id, 'image'),
             str_contains($id, 'imagen'),

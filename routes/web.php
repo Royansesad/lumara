@@ -45,7 +45,7 @@ Route::middleware(['auth', 'verified'])->group(function (): void {
 
     Route::get('buat/teks-ke-gambar', [ImageStudioController::class, 'text'])->name('studio.text');
     Route::get('buat/sketsa-ke-gambar', [ImageStudioController::class, 'sketch'])->name('studio.sketch');
-    Route::post('buat/gambar', [ImageStudioController::class, 'store'])->name('studio.store');
+    Route::post('buat/gambar', [ImageStudioController::class, 'store'])->name('studio.store')->middleware('throttle:12,1');
     Route::get('buat/gambar/{generation}', [ImageStudioController::class, 'status'])->name('studio.status');
 
     Route::get('api/notifikasi', [NotificationController::class, 'index'])->name('notifications.index');

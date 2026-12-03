@@ -3,10 +3,16 @@
 namespace App\Providers;
 
 use App\Mail\Transport\MailjetTransport;
+use App\Services\QueueHealth;
 use App\Services\RealtimeAvailability;
 use Carbon\CarbonImmutable;
+use Illuminate\Foundation\DevCommands;
+use Illuminate\Queue\Events\JobProcessing;
+use Illuminate\Queue\Events\Looping;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
@@ -29,6 +35,39 @@ class AppServiceProvider extends ServiceProvider
         $this->configureDefaults();
         $this->configureMail();
         $this->disableUnreachableRealtime();
+        $this->recordQueueHeartbeat();
+        $this->registerDevProcesses();
+    }
+
+    /**
+     * Menyimpan tanda hidup worker antrean agar admin bisa melihat kapan
+     * terakhir kali antrean benar-benar diproses.
+     */
+    protected function recordQueueHeartbeat(): void
+    {
+        $lastWrite = null;
+
+        Event::listen([JobProcessing::class, Looping::class], function () use (&$lastWrite): void {
+            if ($lastWrite !== null && now()->getTimestamp() - $lastWrite < 60) {
+                return;
+            }
+
+            $lastWrite = now()->getTimestamp();
+
+            Cache::put(QueueHealth::HEARTBEAT_KEY, $lastWrite, now()->addHour());
+        });
+    }
+
+    /**
+     * Perintah terjadwal (reap generasi tertahan dan pembersihan berkala)
+     * ikut berjalan di runner dev.
+     */
+    protected function registerDevProcesses(): void
+    {
+        // Default framework memakai --tries=1 --timeout=0, sehingga retry job
+        // gambar tidak pernah berjalan di lingkungan dev.
+        DevCommands::artisan('queue:listen --tries=3 --timeout=300', 'queue');
+        DevCommands::artisan('schedule:work', 'schedule');
     }
 
     /**

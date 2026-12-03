@@ -24,7 +24,7 @@ class GenerateImage implements ShouldQueue
 {
     use Queueable;
 
-    public int $tries = 1;
+    public int $tries = 3;
 
     /**
      * Harus lebih kecil dari queue.connections.*.retry_after, kalau tidak job yang masih
@@ -34,6 +34,16 @@ class GenerateImage implements ShouldQueue
 
     public function __construct(public int $generationId) {}
 
+    /**
+     * Jeda sebelum mencoba ulang galat sementara (5xx/koneksi).
+     *
+     * @return array<int, int>
+     */
+    public function backoff(): array
+    {
+        return [30, 120];
+    }
+
     public function handle(AiManager $ai, UsageRecorder $usage): void
     {
         $generation = Generation::query()->with('user')->find($this->generationId);
@@ -42,11 +52,20 @@ class GenerateImage implements ShouldQueue
             return;
         }
 
-        $generation->update(['status' => 'processing', 'error' => null]);
+        $claimed = Generation::query()
+            ->whereKey($generation->id)
+            ->where('status', 'queued')
+            ->update(['status' => 'processing', 'error' => null, 'updated_at' => now()]);
+
+        if ($claimed === 0) {
+            return;
+        }
+
+        $generation->refresh();
         $this->announce($generation);
 
-        $credentials = null;
         $startedAt = microtime(true);
+        $credentials = null;
 
         try {
             $credentials = $ai->credentialsFor($generation->user);
@@ -73,7 +92,6 @@ class GenerateImage implements ShouldQueue
             );
 
             $latencyMs = (int) ((microtime(true) - $startedAt) * 1000);
-
             $paths = [];
 
             foreach ($images as $index => $image) {
@@ -81,6 +99,25 @@ class GenerateImage implements ShouldQueue
             }
 
             $generation->update(['status' => 'completed', 'paths' => $paths, 'latency_ms' => $latencyMs]);
+        } catch (AiException $exception) {
+            if ($exception->retryable && $this->hasAttemptsLeft()) {
+                $generation->update(['status' => 'queued', 'updated_at' => now()]);
+                $this->announce($generation);
+
+                throw $exception;
+            }
+
+            Log::error('Generasi gambar gagal: '.$exception->getMessage(), [
+                'generation' => $generation->uuid,
+                'model' => $generation->model_slug,
+                'exception' => $exception,
+            ]);
+
+            $this->markFailed($generation, $exception->getMessage());
+            $this->record($usage, $generation, $credentials, $startedAt, 'failed', $exception->getMessage());
+            $this->announce($generation->refresh());
+
+            return;
         } catch (Throwable $exception) {
             Log::error('Generasi gambar gagal: '.$exception->getMessage(), [
                 'generation' => $generation->uuid,
@@ -88,11 +125,7 @@ class GenerateImage implements ShouldQueue
                 'exception' => $exception,
             ]);
 
-            $generation->update([
-                'status' => 'failed',
-                'error' => $exception->getMessage(),
-            ]);
-
+            $this->markFailed($generation, $exception->getMessage());
             $this->record($usage, $generation, $credentials, $startedAt, 'failed', $exception->getMessage());
             $this->announce($generation->refresh());
 
@@ -119,9 +152,18 @@ class GenerateImage implements ShouldQueue
             ? 'Render melebihi batas waktu. Coba kurangi jumlah hasil atau pilih model yang lebih cepat.'
             : ($exception?->getMessage() ?: 'Render dihentikan sebelum selesai.');
 
-        $generation->update(['status' => 'failed', 'error' => $message]);
-
+        $this->markFailed($generation, $message);
         $this->announce($generation->refresh());
+    }
+
+    private function hasAttemptsLeft(): bool
+    {
+        return $this->job !== null && $this->attempts() < $this->tries;
+    }
+
+    private function markFailed(Generation $generation, string $message): void
+    {
+        $generation->update(['status' => 'failed', 'error' => $message]);
     }
 
     /**
@@ -259,17 +301,7 @@ class GenerateImage implements ShouldQueue
     private function store(Generation $generation, string $image, int $index): string
     {
         if (preg_match('#^https?://#i', $image) === 1) {
-            try {
-                $response = Http::timeout(120)->get($image);
-            } catch (ConnectionException $exception) {
-                throw new AiException('Gagal mengunduh gambar hasil dari provider: '.$exception->getMessage(), null, true, $exception);
-            }
-
-            if ($response->failed()) {
-                throw new AiException('Gagal mengunduh gambar hasil dari provider (HTTP '.$response->status().').', $response->status());
-            }
-
-            $contents = $response->body();
+            $contents = $this->download($image);
         } else {
             $contents = ImagePayload::decode($image);
         }
@@ -285,5 +317,26 @@ class GenerateImage implements ShouldQueue
         }
 
         return $path;
+    }
+
+    private function download(string $url): string
+    {
+        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+
+        if (filter_var($url, FILTER_VALIDATE_URL) === false || ! in_array($scheme, ['http', 'https'], true)) {
+            throw new AiException('Provider mengembalikan URL gambar yang tidak valid.');
+        }
+
+        try {
+            $response = Http::retry(2, 200, throw: false)->timeout(120)->get($url);
+        } catch (ConnectionException $exception) {
+            throw new AiException('Gagal mengunduh gambar hasil dari provider: '.$exception->getMessage(), null, true, $exception);
+        }
+
+        if ($response->failed() || $response->body() === '') {
+            throw new AiException('Gagal mengunduh hasil gambar dari provider.');
+        }
+
+        return $response->body();
     }
 }

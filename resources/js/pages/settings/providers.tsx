@@ -165,7 +165,7 @@ export default function ProviderSettings({
                 </div>
             </SectionCard>
 
-            <SectionCard title="Tambah provider" description="OpenAI, OpenRouter, atau endpoint OpenAI-compatible sendiri.">
+            <SectionCard title="Tambah provider" description="OpenAI, Google Gemini, OpenRouter, atau endpoint OpenAI-compatible sendiri.">
                 <div className="grid gap-3 sm:grid-cols-2">
                     <label className="text-[11px] text-muted-foreground">
                         Preset
@@ -181,9 +181,14 @@ export default function ProviderSettings({
                         Base URL
                         <input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.openai.com/v1" className="mt-1 h-10 w-full rounded-xl border border-border/70 bg-card px-3 font-mono text-[12px] outline-none" />
                     </label>
+                    {preset === 'gemini' && (
+                        <p className="text-[10.5px] leading-5 text-muted-foreground sm:col-span-2">
+                            Gunakan <code className="rounded bg-secondary px-1 py-0.5 font-mono">https://generativelanguage.googleapis.com/v1beta/openai</code> agar chat dan generator gambar Gemini aktif. Model gambar yang didukung: gemini-2.5-flash-image, gemini-3-pro-image-preview.
+                        </p>
+                    )}
                     <label className="text-[11px] text-muted-foreground sm:col-span-2">
                         API key
-                        <input value={apiKey} onChange={(event) => setApiKey(event.target.value)} type="password" placeholder="sk-..." className="mt-1 h-10 w-full rounded-xl border border-border/70 bg-card px-3 font-mono text-[12px] outline-none" />
+                        <input value={apiKey} onChange={(event) => setApiKey(event.target.value)} type="password" placeholder={preset === 'gemini' ? 'AIza...' : 'sk-...'} className="mt-1 h-10 w-full rounded-xl border border-border/70 bg-card px-3 font-mono text-[12px] outline-none" />
                     </label>
                 </div>
 

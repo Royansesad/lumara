@@ -119,7 +119,9 @@ class AiManager
             fn (ModelInfo $model): bool => $model->kind === 'chat',
         ));
 
-        $preferred = (string) config('services.openai.model', 'gpt-4o-mini');
+        $preferred = $credentials->preset === 'gemini'
+            ? (string) config('services.gemini.model', 'gemini-2.5-flash')
+            : (string) config('services.openai.model', 'gpt-4o-mini');
 
         foreach ([$preferred, 'openai/'.$preferred] as $candidate) {
             foreach ($chatModels as $model) {
@@ -145,8 +147,16 @@ class AiManager
 
     public function imageModel(User $user): string
     {
+        $fallback = 'gpt-image-1';
+
         try {
-            foreach ($this->modelsFor($this->credentialsFor($user)) as $model) {
+            $credentials = $this->credentialsFor($user);
+
+            if ($credentials->preset === 'gemini') {
+                $fallback = AiProvider::GEMINI_IMAGE_MODELS[0];
+            }
+
+            foreach ($this->modelsFor($credentials) as $model) {
                 if ($model->kind === 'image') {
                     return $model->id;
                 }
@@ -155,7 +165,7 @@ class AiManager
             // Fall through to the default image model.
         }
 
-        return 'gpt-image-1';
+        return $fallback;
     }
 
     /**
@@ -168,7 +178,7 @@ class AiManager
         } catch (AiException) {
             // Tanpa provider pun katalog tetap menampilkan model preset yang terdaftar
             // agar pemilih model tidak kosong saat onboarding.
-            return $this->seededCatalog(['platform', 'openai', 'openrouter', 'custom']);
+            return $this->seededCatalog(['platform', ...array_keys(AiProvider::PRESETS)]);
         }
 
         $models = $this->modelsFor($credentials);

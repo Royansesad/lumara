@@ -68,7 +68,7 @@ class ProviderController extends Controller
 
         $data = $request->validate([
             'name' => ['sometimes', 'string', 'max:80'],
-            'preset' => ['sometimes', 'string', 'in:openai,openrouter,custom'],
+            'preset' => ['sometimes', 'string', 'in:'.implode(',', array_keys(AiProvider::PRESETS))],
             'base_url' => ['sometimes', 'nullable', 'url', 'max:200'],
             'api_key' => ['sometimes', 'nullable', 'string', 'max:400'],
             'is_default' => ['sometimes', 'boolean'],
@@ -103,7 +103,7 @@ class ProviderController extends Controller
     public function models(Request $request, ?AiProvider $provider = null): JsonResponse
     {
         $data = $request->validate([
-            'preset' => ['nullable', 'string', 'in:openai,openrouter,custom'],
+            'preset' => ['nullable', 'string', 'in:'.implode(',', array_keys(AiProvider::PRESETS))],
             'base_url' => ['nullable', 'url', 'max:200'],
             'api_key' => ['nullable', 'string', 'max:400'],
         ]);
@@ -160,7 +160,7 @@ class ProviderController extends Controller
     {
         return $request->validate([
             'name' => ['required', 'string', 'max:80'],
-            'preset' => ['required', 'string', 'in:openai,openrouter,custom'],
+            'preset' => ['required', 'string', 'in:'.implode(',', array_keys(AiProvider::PRESETS))],
             'base_url' => ['nullable', 'url', 'max:200'],
             'api_key' => ['required', 'string', 'max:400'],
             'is_default' => ['nullable', 'boolean'],

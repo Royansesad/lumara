@@ -9,6 +9,7 @@ type Props = {
     trend: { date: string; tokens: number }[];
     modelHealth: { model: string; total: number; errors: number; error_rate: number; latency_ms: number }[];
     readiness: { label: string; ready: boolean; detail: string }[];
+    alerts: { tone: 'danger' | 'warning'; title: string; detail: string }[];
     recent: { id: number; user: string; model: string | null; kind: string; tokens: number; cost: number; created_at: string | null }[];
 };
 
@@ -18,7 +19,7 @@ const statTones = [
     { bg: 'bg-[#e0f4ea]', label: 'Efisiensi Cache', note: 'Hemat biaya hingga Rp 9,6 jt.' },
 ];
 
-export default function AdminDashboard({ metrics, distribution, modelHealth, readiness, recent }: Props) {
+export default function AdminDashboard({ metrics, distribution, modelHealth, readiness, alerts, recent }: Props) {
     const page = usePage<{ auth: { user: { name: string } }; workspace: { percent: number; tokens_used: number; token_limit: number; plan: { name: string } } | null }>();
     const firstName = page.props.auth.user.name.split(' ')[0];
     const workspace = page.props.workspace;
@@ -42,6 +43,23 @@ export default function AdminDashboard({ metrics, distribution, modelHealth, rea
             <Head title="Dashboard admin" />
 
             <div className="space-y-6">
+                {alerts.length > 0 && (
+                    <div className="space-y-2">
+                        {alerts.map((alert) => (
+                            <div
+                                key={alert.title}
+                                className={cn(
+                                    'rounded-[14px] border px-4 py-3',
+                                    alert.tone === 'danger' ? 'border-destructive/20 bg-rose text-destructive' : 'border-[#f0d9ae] bg-[#fdeede] text-[#8a5a12]',
+                                )}
+                            >
+                                <p className="text-[11.5px] font-semibold">{alert.title}</p>
+                                <p className="mt-0.5 text-[10.5px] opacity-80">{alert.detail}</p>
+                            </div>
+                        ))}
+                    </div>
+                )}
+
                 <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_352px]">
                     <div className="space-y-4">
                         <div>

@@ -4,11 +4,13 @@ namespace App\Http\Controllers\Ai;
 
 use App\Http\Controllers\Controller;
 use App\Jobs\GenerateImage;
+use App\Models\AiProvider;
 use App\Models\AiRequest;
 use App\Models\Generation;
 use App\Services\Ai\AiException;
 use App\Services\Ai\AiManager;
 use App\Services\Ai\Dto\ModelInfo;
+use App\Services\Ai\GenerationWatchdog;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -16,17 +18,17 @@ use Inertia\Response;
 
 class ImageStudioController extends Controller
 {
-    public function text(Request $request, AiManager $ai): Response
+    public function text(Request $request, AiManager $ai, GenerationWatchdog $watchdog): Response
     {
-        return $this->studio($request, 'text-to-image', 'Teks ke Gambar', $ai);
+        return $this->studio($request, 'text-to-image', 'Teks ke Gambar', $ai, $watchdog);
     }
 
-    public function sketch(Request $request, AiManager $ai): Response
+    public function sketch(Request $request, AiManager $ai, GenerationWatchdog $watchdog): Response
     {
-        return $this->studio($request, 'sketch-to-image', 'Sketsa ke Gambar', $ai);
+        return $this->studio($request, 'sketch-to-image', 'Sketsa ke Gambar', $ai, $watchdog);
     }
 
-    private function studio(Request $request, string $kind, string $title, AiManager $ai): Response
+    private function studio(Request $request, string $kind, string $title, AiManager $ai, GenerationWatchdog $watchdog): Response
     {
         if ($request->boolean('refresh')) {
             try {
@@ -52,7 +54,7 @@ class ImageStudioController extends Controller
             'providerReady' => $ai->hasProvider($user),
             'models' => $models,
             'defaultModel' => $models[0]['id'] ?? '',
-            'generations' => $this->generations($request, $kind),
+            'generations' => $this->generations($request, $kind, $watchdog),
             'stats' => [
                 'images_this_month' => Generation::query()
                     ->where('user_id', $user->id)
@@ -86,6 +88,18 @@ class ImageStudioController extends Controller
 
         if ($data['kind'] === 'sketch-to-image' && ! $request->hasFile('source')) {
             return response()->json(['message' => 'Unggah sketsa terlebih dahulu untuk mode Sketsa ke Gambar.'], 422);
+        }
+
+        $activeGenerations = Generation::query()
+            ->where('user_id', $request->user()->id)
+            ->whereIn('status', ['queued', 'processing'])
+            ->where('updated_at', '>=', now()->subMinutes(GenerationWatchdog::TIMEOUT_MINUTES))
+            ->count();
+
+        if ($activeGenerations >= 3) {
+            return response()->json([
+                'message' => 'Masih ada '.$activeGenerations.' generasi yang diproses. Tunggu hingga selesai sebelum memulai yang baru.',
+            ], 429);
         }
 
         $models = $this->imageModels($request, $ai);
@@ -127,9 +141,11 @@ class ImageStudioController extends Controller
         ]);
     }
 
-    public function status(Request $request, Generation $generation): JsonResponse
+    public function status(Request $request, Generation $generation, GenerationWatchdog $watchdog): JsonResponse
     {
         abort_unless($generation->user_id === $request->user()->id, 403);
+
+        $generation = $watchdog->reap($generation);
 
         return response()->json([
             'uuid' => $generation->uuid,
@@ -147,12 +163,13 @@ class ImageStudioController extends Controller
     private function imageModels(Request $request, AiManager $ai): array
     {
         try {
-            $models = $ai->modelsFor($ai->credentialsFor($request->user()));
+            $credentials = $ai->credentialsFor($request->user());
+            $models = $ai->modelsFor($credentials);
         } catch (AiException) {
             return [];
         }
 
-        return array_map(fn (ModelInfo $model): array => [
+        $images = array_map(fn (ModelInfo $model): array => [
             'id' => $model->id,
             'label' => $model->label,
             'kind' => $model->kind,
@@ -162,30 +179,62 @@ class ImageStudioController extends Controller
             $models,
             fn (ModelInfo $model): bool => $model->kind === 'image',
         )));
+
+        $preset = str_contains($credentials->baseUrl, 'generativelanguage.googleapis.com')
+            ? 'gemini'
+            : $credentials->preset;
+
+        return $images !== [] ? $images : $this->fallbackImageModels($preset);
+    }
+
+    /**
+     * Daftar model gambar bawaan preset agar pemilih model tidak kosong ketika
+     * endpoint provider sedang tidak mengembalikan daftar model.
+     *
+     * @return array<int, array{id: string, label: string, kind: string, pricing: float, context: int|null}>
+     */
+    private function fallbackImageModels(string $preset): array
+    {
+        $ids = match ($preset) {
+            'gemini' => AiProvider::GEMINI_IMAGE_MODELS,
+            default => [],
+        };
+
+        return array_map(fn (string $id): array => [
+            'id' => $id,
+            'label' => str($id)->replace(['-', '_'], ' ')->title()->toString(),
+            'kind' => 'image',
+            'pricing' => 0.0,
+            'context' => null,
+        ], $ids);
     }
 
     /**
      * @return array<int, array<string, mixed>>
      */
-    private function generations(Request $request, string $kind): array
+    private function generations(Request $request, string $kind, GenerationWatchdog $watchdog): array
     {
         return $request->user()->generations()
             ->where('kind', $kind)
             ->orderByDesc('id')
             ->limit(12)
             ->get()
-            ->map(fn (Generation $generation): array => [
-                'uuid' => $generation->uuid,
-                'prompt' => $generation->prompt,
-                'status' => $generation->status,
-                'aspect_ratio' => $generation->aspect_ratio,
-                'style' => $generation->style,
-                'model_slug' => $generation->model_slug,
-                'latency_ms' => $generation->latency_ms,
-                'error' => $generation->error,
-                'images' => $generation->imageUrls(),
-                'created_at' => $generation->created_at?->toIso8601String(),
-            ])
+            ->map(function (Generation $generation) use ($watchdog): array {
+                $generation = $watchdog->reap($generation);
+
+                return [
+                    'uuid' => $generation->uuid,
+                    'prompt' => $generation->prompt,
+                    'status' => $generation->status,
+                    'aspect_ratio' => $generation->aspect_ratio,
+                    'style' => $generation->style,
+                    'model_slug' => $generation->model_slug,
+                    'latency_ms' => $generation->latency_ms,
+                    'error' => $generation->error,
+                    'images' => $generation->imageUrls(),
+                    'created_at' => $generation->created_at?->toIso8601String(),
+                ];
+            })
             ->all();
     }
 }

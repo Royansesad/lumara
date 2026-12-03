@@ -12,6 +12,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * Minimal client for any OpenAI-compatible endpoint (OpenAI, OpenRouter, custom gateways).
@@ -33,7 +34,23 @@ class OpenAiCompatibleClient
             ->withHeaders($headers)
             ->acceptJson()
             ->connectTimeout(20)
-            ->timeout(180);
+            ->timeout(180)
+            ->retry(3, 500, fn (Throwable $exception): bool => $exception instanceof ConnectionException, throw: false);
+    }
+
+    /**
+     * Request native Gemini dengan batas koneksi dan retry singkat, karena
+     * kegagalan koneksi ke Google sering hanya sesaat.
+     */
+    private function geminiRequest(): PendingRequest
+    {
+        return Http::withHeaders([
+            'x-goog-api-key' => $this->credentials->apiKey,
+            'Content-Type' => 'application/json',
+        ])
+            ->connectTimeout(20)
+            ->timeout(180)
+            ->retry(3, 500, fn (Throwable $exception): bool => $exception instanceof ConnectionException, throw: false);
     }
 
     /**
@@ -55,6 +72,10 @@ class OpenAiCompatibleClient
 
         foreach ((array) $response->json('data', []) as $model) {
             $id = is_array($model) ? (string) ($model['id'] ?? '') : (string) $model;
+
+            if ($this->isGemini()) {
+                $id = $this->normalizeGeminiModel($id);
+            }
 
             if ($id === '') {
                 continue;
@@ -195,8 +216,16 @@ class OpenAiCompatibleClient
     {
         $model = (string) ($options['model'] ?? 'gpt-image-1');
 
+        if ($this->isGemini()) {
+            $model = $this->normalizeGeminiModel($model);
+        }
+
+        if ($this->isGeminiImagenModel($model)) {
+            return $this->generateImagenImage($prompt, $options);
+        }
+
         if ($this->isGeminiImageModel($model)) {
-            return $this->generateGeminiImage($prompt, $options, null);
+            return $this->generateGeminiImage($prompt, $options);
         }
 
         if ($this->isOpenRouter()) {
@@ -216,8 +245,16 @@ class OpenAiCompatibleClient
     {
         $model = (string) ($options['model'] ?? 'gpt-image-1');
 
+        if ($this->isGemini()) {
+            $model = $this->normalizeGeminiModel($model);
+        }
+
+        if ($this->isGeminiImagenModel($model)) {
+            throw new AiException('Model Imagen hanya membuat gambar dari teks. Pilih model Gemini image (mis. gemini-2.5-flash-image) untuk mengedit sketsa.');
+        }
+
         if ($this->isGeminiImageModel($model)) {
-            return $this->generateGeminiImage($prompt, $options, $imagePath);
+            return $this->editGeminiImage($prompt, $options, $imagePath);
         }
 
         if ($this->isOpenRouter()) {
@@ -339,15 +376,37 @@ class OpenAiCompatibleClient
 
     private function failure(int $status, ?string $message): AiException
     {
-        $retryable = in_array($status, [408, 409, 425, 429], true) || $status >= 500;
+        $retryable = in_array($status, [408, 409, 425], true) || $status >= 500;
+
+        // Kuota habis tidak akan pulih dalam hitungan detik: jangan buang
+        // beberapa percobaan dan waktu tunggu untuk galat yang sama.
+        if ($status === 429) {
+            $retryable = ! $this->isQuotaExhausted($message);
+        }
 
         return new AiException($this->errorMessage($status, $message), $status, $retryable);
     }
 
+    private function isQuotaExhausted(?string $message): bool
+    {
+        $message = strtolower((string) $message);
+
+        return str_contains($message, 'quota')
+            || str_contains($message, 'exhaust')
+            || str_contains($message, 'billing');
+    }
+
     private function connectionFailure(ConnectionException $exception): AiException
     {
+        $host = parse_url($this->credentials->baseUrl, PHP_URL_HOST) ?: 'provider AI';
+        $reason = match (true) {
+            str_contains($exception->getMessage(), 'cURL error 28') => 'waktu koneksi habis',
+            str_contains($exception->getMessage(), 'Could not resolve host') => 'nama host tidak dapat di-resolve',
+            default => 'koneksi gagal',
+        };
+
         return new AiException(
-            'Tidak dapat terhubung ke provider AI. Periksa koneksi internet, base URL, dan status provider.',
+            "Tidak dapat terhubung ke {$host} ({$reason}). Periksa koneksi internet lalu coba lagi.",
             null,
             true,
             $exception,
@@ -361,29 +420,313 @@ class OpenAiCompatibleClient
         return match (true) {
             $status === 401 => 'Kunci API ditolak (401). Periksa kembali kunci dan provider yang dipilih.',
             $status === 402 => 'Kredit provider habis (402). Top up di dashboard provider Anda.',
-            $status === 404 => "Endpoint model tidak ditemukan (404). Periksa base URL dan nama model. {$detail}",
-            $status === 429 => 'Terlalu banyak permintaan (429). Coba lagi beberapa saat.',
+            $status === 404 => 'Endpoint model tidak ditemukan (404). Periksa base URL dan nama model.'.$this->gemini404Hint()." {$detail}",
+            $status === 429 => $this->isQuotaExhausted($message)
+                ? 'Kuota atau kredit provider habis (429). Periksa kuota/billing di dashboard provider, lalu coba lagi setelah kuota tersedia.'
+                : 'Terlalu banyak permintaan (429). Coba lagi beberapa saat.',
             $status >= 500 => "Provider sedang bermasalah ({$status}). Coba lagi nanti.",
             default => "Permintaan gagal ({$status}): {$detail}",
         };
     }
 
-    private function isGeminiImageModel(string $model): bool
+    private function isGemini(): bool
     {
-        return str_contains($this->credentials->baseUrl, 'generativelanguage.googleapis.com')
-            && str_contains(strtolower($model), 'gemini')
-            && str_contains(strtolower($model), 'image');
+        return $this->credentials->preset === 'gemini'
+            || str_contains($this->credentials->baseUrl, 'generativelanguage.googleapis.com');
     }
 
+    private function normalizeGeminiModel(string $model): string
+    {
+        return preg_replace('#^(?:models/)+#', '', trim($model)) ?? $model;
+    }
+
+    private function isGeminiImagenModel(string $model): bool
+    {
+        $model = strtolower($this->normalizeGeminiModel($model));
+
+        return $this->isGemini() && str_contains($model, 'imagen');
+    }
+
+    private function isGeminiImageModel(string $model): bool
+    {
+        $model = strtolower($this->normalizeGeminiModel($model));
+
+        return $this->isGemini()
+            && (str_contains($model, 'image') || str_contains($model, 'nano-banana'));
+    }
+
+    /**
+     * Base URL native Gemini (v1beta), dinormalisasi dari base URL OpenAI-compatible
+     * maupun base URL native tanpa versi.
+     */
     private function geminiNativeBaseUrl(): string
     {
         $base = rtrim($this->credentials->baseUrl, '/');
+        $base = rtrim((string) preg_replace('#/openai$#', '', $base), '/');
 
-        if (str_ends_with($base, '/openai')) {
-            $base = substr($base, 0, -7);
+        if (str_contains($base, 'generativelanguage.googleapis.com')) {
+            $base = (string) preg_replace('#/v\d+(beta\d*)?$#', '', $base);
+
+            return rtrim($base, '/').'/v1beta';
         }
 
-        return rtrim($base, '/');
+        if (preg_match('#/v1$#', $base) === 1) {
+            return substr($base, 0, -3).'/v1beta';
+        }
+
+        if (preg_match('#/v\d+(beta\d*)?$#', $base) !== 1) {
+            return rtrim($base, '/').'/v1beta';
+        }
+
+        return $base;
+    }
+
+    /**
+     * Imagen memakai endpoint native :predict (bukan :generateContent) dengan
+     * payload instances/parameters dan hasil di predictions[].
+     *
+     * @param  array<string, mixed>  $options
+     * @return array<int, string>
+     */
+    private function generateImagenImage(string $prompt, array $options): array
+    {
+        $model = $this->normalizeGeminiModel((string) ($options['model'] ?? 'imagen-4.0-generate-001'));
+        $url = $this->geminiNativeBaseUrl().'/models/'.rawurlencode($model).':predict';
+
+        $parameters = [
+            'sampleCount' => $this->imageCount($options),
+        ];
+
+        $aspectRatio = $this->imagenAspectRatio((string) ($options['aspect_ratio'] ?? ''));
+
+        if ($aspectRatio !== null) {
+            $parameters['aspectRatio'] = $aspectRatio;
+        }
+
+        try {
+            $response = $this->geminiRequest()->post($url, [
+                'instances' => [['prompt' => $prompt]],
+                'parameters' => $parameters,
+            ]);
+        } catch (ConnectionException $exception) {
+            throw $this->connectionFailure($exception);
+        }
+
+        if ($response->failed()) {
+            throw $this->failure($response->status(), $this->errorDetail($response));
+        }
+
+        $images = $this->extractImagenImages((array) $response->json('predictions', []));
+
+        if ($images === []) {
+            throw new AiException('Provider tidak mengembalikan gambar.');
+        }
+
+        return $images;
+    }
+
+    /**
+     * Imagen hanya mendukung 1:1, 3:4, 4:3, 9:16 dan 16:9.
+     */
+    private function imagenAspectRatio(string $ratio): ?string
+    {
+        return match ($ratio) {
+            '1:1', '3:4', '4:3', '9:16', '16:9' => $ratio,
+            '4:5' => '3:4',
+            default => null,
+        };
+    }
+
+    /**
+     * @param  array<int, mixed>  $predictions
+     * @return array<int, string>
+     */
+    private function extractImagenImages(array $predictions): array
+    {
+        $images = [];
+
+        foreach ($predictions as $prediction) {
+            if (! is_array($prediction)) {
+                continue;
+            }
+
+            if (filled($prediction['bytesBase64Encoded'] ?? null)) {
+                $images[] = (string) $prediction['bytesBase64Encoded'];
+            } elseif (filled($prediction['gcsUri'] ?? null)) {
+                $images[] = (string) $prediction['gcsUri'];
+            }
+        }
+
+        return $images;
+    }
+
+    /**
+     * Gemini memakai endpoint native :generateContent karena lapisan
+     * OpenAI-compatible menolak payload tambahan (mis. extra_body) dan tidak
+     * mendukung /images/edits untuk sketsa.
+     *
+     * @param  array<string, mixed>  $options
+     * @return array<int, string>
+     */
+    private function generateGeminiImage(string $prompt, array $options): array
+    {
+        return $this->postGeminiImage($prompt, $options, null, 'Provider tidak mengembalikan gambar.');
+    }
+
+    /**
+     * @param  array<string, mixed>  $options
+     * @return array<int, string>
+     */
+    private function editGeminiImage(string $prompt, array $options, string $source): array
+    {
+        return $this->postGeminiImage($prompt, $options, $source, 'Provider tidak mengembalikan gambar dari sketsa.');
+    }
+
+    /**
+     * Model gambar Gemini menolak candidateCount > 1 ("Multiple candidates is not enabled for
+     * this model"), jadi setiap gambar diminta lewat permintaan tersendiri. Bila sebagian batch
+     * sudah berhasil, kegagalan sisanya tidak membuang hasil yang ada.
+     *
+     * @param  array<string, mixed>  $options
+     * @return array<int, string>
+     */
+    private function postGeminiImage(string $prompt, array $options, ?string $source, string $emptyMessage): array
+    {
+        $model = $this->normalizeGeminiModel((string) ($options['model'] ?? 'gemini-2.5-flash-image'));
+        $url = $this->geminiNativeBaseUrl().'/models/'.rawurlencode($model).':generateContent';
+
+        $parts = [];
+
+        if ($source !== null && is_file($source)) {
+            $mime = (string) (mime_content_type($source) ?: 'image/png');
+            $parts[] = [
+                'inline_data' => [
+                    'mime_type' => $mime,
+                    'data' => base64_encode((string) file_get_contents($source)),
+                ],
+            ];
+        }
+
+        $parts[] = ['text' => $prompt];
+
+        $generationConfig = ['responseModalities' => ['TEXT', 'IMAGE']];
+        $aspectRatio = (string) ($options['aspect_ratio'] ?? '');
+
+        if ($aspectRatio !== '') {
+            $generationConfig['imageConfig'] = ['aspectRatio' => $aspectRatio];
+        }
+
+        $count = $this->imageCount($options);
+        $deadline = microtime(true) + 240;
+        $images = [];
+
+        for ($index = 0; $index < $count; $index++) {
+            if ($images !== [] && microtime(true) > $deadline) {
+                break;
+            }
+
+            try {
+                $response = $this->geminiRequest()->post($url, [
+                    'contents' => [
+                        ['parts' => $parts],
+                    ],
+                    'generationConfig' => $generationConfig,
+                ]);
+            } catch (ConnectionException $exception) {
+                if ($images !== []) {
+                    Log::warning('Gemini terputus di tengah batch gambar: '.$exception->getMessage());
+
+                    break;
+                }
+
+                throw $this->connectionFailure($exception);
+            }
+
+            if ($response->failed()) {
+                if ($images !== []) {
+                    Log::warning('Gemini menolak sebagian batch gambar ('.$response->status().'): '.$this->errorDetail($response));
+
+                    break;
+                }
+
+                throw $this->failure($response->status(), $this->errorDetail($response));
+            }
+
+            $found = $this->geminiImages($response);
+
+            if ($found === []) {
+                if ($images !== []) {
+                    break;
+                }
+
+                throw new AiException($this->geminiEmptyReason($response));
+            }
+
+            array_push($images, ...$found);
+        }
+
+        if ($images === []) {
+            throw new AiException($emptyMessage);
+        }
+
+        return array_slice($images, 0, $count);
+    }
+
+    /**
+     * @return array<int, string> base64 payloads
+     */
+    private function geminiImages(Response $response): array
+    {
+        $images = [];
+
+        foreach ((array) $response->json('candidates', []) as $candidate) {
+            if (! is_array($candidate)) {
+                continue;
+            }
+
+            foreach ((array) ($candidate['content']['parts'] ?? []) as $part) {
+                // Gambar "thought" adalah draf internal model, bukan hasil akhir.
+                if (! is_array($part) || ($part['thought'] ?? false) === true) {
+                    continue;
+                }
+
+                $data = $part['inlineData']['data'] ?? $part['inline_data']['data'] ?? null;
+
+                if (filled($data)) {
+                    $images[] = (string) $data;
+                }
+            }
+        }
+
+        return $images;
+    }
+
+    /**
+     * Jelaskan kenapa Gemini tidak memberi gambar (diblokir, ditolak, atau hanya membalas teks).
+     */
+    private function geminiEmptyReason(Response $response): string
+    {
+        $reason = collect([
+            $response->json('promptFeedback.blockReason'),
+            $response->json('candidates.0.finishReason'),
+        ])->filter(fn ($value): bool => is_string($value) && $value !== '')->implode(', ');
+
+        $text = collect((array) $response->json('candidates.0.content.parts', []))
+            ->map(fn ($part): mixed => is_array($part) ? ($part['text'] ?? null) : null)
+            ->filter(fn ($value): bool => is_string($value) && trim($value) !== '')
+            ->implode(' ');
+
+        $message = 'Gemini tidak mengembalikan gambar';
+
+        if ($reason !== '') {
+            $message .= " (alasan: {$reason})";
+        }
+
+        if ($text !== '') {
+            $message .= ': '.str($text)->limit(240)->toString();
+        }
+
+        return $message.'.';
     }
 
     /**
@@ -473,153 +816,17 @@ class OpenAiCompatibleClient
         return $message === '' ? null : $message;
     }
 
-    /**
-     * @param  array<string, mixed>  $options
-     * @return array<int, string>
-     */
-    private function generateGeminiImage(string $prompt, array $options, ?string $source): array
+    private function gemini404Hint(): string
     {
-        $model = $this->normalizeModel((string) ($options['model'] ?? 'gemini-2.5-flash-image'));
-        $url = $this->geminiNativeBaseUrl().'/models/'.rawurlencode($model).':generateContent';
-
-        $parts = [];
-
-        if ($source !== null && is_file($source)) {
-            $mime = (string) (mime_content_type($source) ?: 'image/png');
-            $parts[] = [
-                'inline_data' => [
-                    'mime_type' => $mime,
-                    'data' => base64_encode((string) file_get_contents($source)),
-                ],
-            ];
+        if (! $this->isGemini()) {
+            return '';
         }
 
-        $parts[] = ['text' => $prompt];
-
-        $generationConfig = [
-            'responseModalities' => ['IMAGE'],
-        ];
-
-        $aspectRatio = (string) ($options['aspect_ratio'] ?? '');
-
-        if ($aspectRatio !== '') {
-            $generationConfig['imageConfig'] = ['aspectRatio' => $aspectRatio];
+        if (str_contains($this->credentials->baseUrl, 'generativelanguage.googleapis.com')) {
+            return 'Pastikan nama model tersedia untuk kunci/proyek API ini (beberapa model, seperti Imagen, perlu akses terpisah).';
         }
 
-        // Model gambar Gemini menolak candidateCount > 1 ("Multiple candidates is not enabled for
-        // this model"), jadi setiap gambar diminta lewat permintaan tersendiri.
-        $count = $this->imageCount($options);
-        $deadline = microtime(true) + 240;
-        $images = [];
-
-        for ($index = 0; $index < $count; $index++) {
-            if ($images !== [] && microtime(true) > $deadline) {
-                break;
-            }
-
-            try {
-                $response = Http::withHeaders([
-                    'x-goog-api-key' => $this->credentials->apiKey,
-                    'Content-Type' => 'application/json',
-                ])
-                    ->timeout(180)
-                    ->post($url, [
-                        'contents' => [
-                            ['parts' => $parts],
-                        ],
-                        'generationConfig' => $generationConfig,
-                    ]);
-            } catch (ConnectionException $exception) {
-                if ($images !== []) {
-                    Log::warning('Gemini terputus di tengah batch gambar: '.$exception->getMessage());
-
-                    break;
-                }
-
-                throw $this->connectionFailure($exception);
-            }
-
-            if ($response->failed()) {
-                if ($images !== []) {
-                    Log::warning('Gemini menolak sebagian batch gambar ('.$response->status().'): '.$this->errorDetail($response));
-
-                    break;
-                }
-
-                throw $this->failure($response->status(), $this->errorDetail($response));
-            }
-
-            $found = $this->geminiImages($response);
-
-            if ($found === []) {
-                if ($images !== []) {
-                    break;
-                }
-
-                throw new AiException($this->geminiEmptyReason($response));
-            }
-
-            array_push($images, ...$found);
-        }
-
-        return array_slice($images, 0, $count);
-    }
-
-    /**
-     * @return array<int, string> base64 payloads
-     */
-    private function geminiImages(Response $response): array
-    {
-        $images = [];
-
-        foreach ((array) $response->json('candidates', []) as $candidate) {
-            if (! is_array($candidate)) {
-                continue;
-            }
-
-            foreach ((array) ($candidate['content']['parts'] ?? []) as $part) {
-                // Gambar "thought" adalah draf internal model, bukan hasil akhir.
-                if (! is_array($part) || ($part['thought'] ?? false) === true) {
-                    continue;
-                }
-
-                $data = $part['inlineData']['data'] ?? $part['inline_data']['data'] ?? null;
-
-                if (filled($data)) {
-                    $images[] = (string) $data;
-                }
-            }
-        }
-
-        return $images;
-    }
-
-    /**
-     * Jelaskan kenapa Gemini tidak memberi gambar (diblokir, ditolak, atau hanya membalas teks).
-     */
-    private function geminiEmptyReason(Response $response): string
-    {
-        $reason = collect([
-            $response->json('promptFeedback.blockReason'),
-            $response->json('candidates.0.finishReason'),
-        ])->filter(fn ($value): bool => is_string($value) && $value !== '')->implode(', ');
-
-        $text = collect((array) $response->json('candidates.0.content.parts', []))
-            ->map(fn ($part): mixed => is_array($part) ? ($part['text'] ?? null) : null)
-            ->filter(fn ($value): bool => is_string($value) && trim($value) !== '')
-            ->implode(' ');
-
-        $message = 'Gemini tidak mengembalikan gambar';
-
-        if ($reason !== '') {
-            $message .= " (alasan: {$reason})";
-        }
-
-        if ($text !== '') {
-            $message .= ': '.str($text)->limit(240)->toString();
-        }
-
-        return $message.'.';
+        return 'Untuk Gemini gunakan base URL https://generativelanguage.googleapis.com/v1beta/openai dan model gambar seperti gemini-2.5-flash-image atau gemini-3-pro-image-preview.';
     }
 
     /**

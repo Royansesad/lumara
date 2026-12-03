@@ -27,8 +27,23 @@ class AiProvider extends Model
 {
     public const PRESETS = [
         'openai' => 'OpenAI',
+        'gemini' => 'Google Gemini',
         'openrouter' => 'OpenRouter',
         'custom' => 'Custom (OpenAI compatible)',
+    ];
+
+    public const GEMINI_NATIVE_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
+
+    /**
+     * Model gambar Gemini yang dipakai sebagai fallback saat endpoint belum
+     * melaporkan daftar model (mis. gagal sesaat atau kuota penuh).
+     *
+     * @var array<int, string>
+     */
+    public const GEMINI_IMAGE_MODELS = [
+        'gemini-2.5-flash-image',
+        'gemini-3-pro-image-preview',
+        'gemini-3.1-flash-image',
     ];
 
     /**
@@ -79,6 +94,7 @@ class AiProvider extends Model
     public static function defaultBaseUrl(string $preset): string
     {
         return match ($preset) {
+            'gemini' => self::GEMINI_NATIVE_BASE_URL.'/openai',
             'openrouter' => 'https://openrouter.ai/api/v1',
             'custom' => 'https://api.example.com/v1',
             default => 'https://api.openai.com/v1',

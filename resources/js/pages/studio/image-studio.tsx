@@ -26,7 +26,7 @@ export default function ImageStudio({ kind, title, providerReady, generations, a
     const [items, setItems] = useState(generations);
     const [prompt, setPrompt] = useState('');
     const [style, setStyle] = useState(styles[0] ?? 'Sinematik');
-    const [model, setModel] = useState(defaultModel);
+    const [model, setModel] = useState(defaultModel || (models[0]?.id ?? ''));
     const [customModelId, setCustomModelId] = useState('');
     const CUSTOM_MODEL_VALUE = '__custom__';
     const isCustomModel = model === CUSTOM_MODEL_VALUE;
@@ -86,7 +86,10 @@ export default function ImageStudio({ kind, title, providerReady, generations, a
     }, [page.props.auth.user.id]);
 
     useEffect(() => {
-        const timer = window.setInterval(() => {
+        let cancelled = false;
+        let timer: number | undefined;
+
+        const poll = () => {
             const pending = itemsRef.current.filter((entry) => entry.status === 'queued' || entry.status === 'processing');
 
             for (const entry of pending) {
@@ -105,9 +108,23 @@ export default function ImageStudio({ kind, title, providerReady, generations, a
                     })
                     .catch(() => undefined);
             }
-        }, 4000);
 
-        return () => window.clearInterval(timer);
+            const oldestAge = pending.reduce((age, entry) => (entry.created_at ? Math.max(age, Date.now() - Date.parse(entry.created_at)) : age), 0);
+
+            if (!cancelled) {
+                timer = window.setTimeout(poll, oldestAge > 60_000 ? 15_000 : 4_000);
+            }
+        };
+
+        poll();
+
+        return () => {
+            cancelled = true;
+
+            if (timer !== undefined) {
+                window.clearTimeout(timer);
+            }
+        };
     }, []);
 
     const refreshModels = () => {
@@ -165,7 +182,7 @@ export default function ImageStudio({ kind, title, providerReady, generations, a
             }
 
             setItems((current) => [
-                { uuid: payload.uuid!, prompt, status: 'queued', aspect_ratio: ratio, style, error: null, images: [], created_at: null },
+                { uuid: payload.uuid!, prompt, status: 'queued', aspect_ratio: ratio, style, error: null, images: [], created_at: new Date().toISOString() },
                 ...current,
             ]);
             setTab('progress');
@@ -275,24 +292,27 @@ export default function ImageStudio({ kind, title, providerReady, generations, a
                                         Segarkan
                                     </button>
                                 </div>
-                                <label className="relative mt-1.5 flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-2 text-[11px]">
-                                    <Sparkles className="size-3 shrink-0 text-violet" />
-                                    <span className="truncate">{isCustomModel ? (customModelId.trim() || 'Model custom (ketik sendiri)') : (models.find((option) => option.id === model)?.label ?? model)}</span>
-                                    <ChevronDown className="ml-auto size-3 shrink-0 text-muted-foreground" />
+                                <div className="relative mt-1.5">
+                                    <Sparkles className="pointer-events-none absolute left-2.5 top-1/2 size-3 -translate-y-1/2 text-violet" />
+                                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 size-3 -translate-y-1/2 text-muted-foreground" />
                                     <select
                                         value={model}
                                         onChange={(event) => setModel(event.target.value)}
-                                        disabled={models.length === 0 && !isCustomModel}
-                                        className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-not-allowed"
                                         aria-label="Pilih model gambar"
+                                        className="h-9 w-full appearance-none rounded-lg border border-border bg-background pl-7 pr-7 text-[11px] outline-none focus:border-violet/40"
                                     >
+                                        {models.length === 0 && <option value="">Pilih model gambar...</option>}
                                         {models.map((option) => (
                                             <option key={option.id} value={option.id}>{option.label}</option>
                                         ))}
                                         <option value={CUSTOM_MODEL_VALUE}>Model custom (ketik sendiri)</option>
-                                        {models.length === 0 && <option value="">Tidak ada model gambar</option>}
                                     </select>
-                                </label>
+                                </div>
+                                {models.length === 0 && (
+                                    <p className="mt-1.5 text-[10px] text-muted-foreground">
+                                        Belum ada model terdeteksi. Klik Segarkan atau pilih model custom.
+                                    </p>
+                                )}
                                 {isCustomModel && (
                                     <input
                                         value={customModelId}

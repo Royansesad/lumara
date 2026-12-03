@@ -4,11 +4,13 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\AiModel;
+use App\Models\AiProvider;
 use App\Models\AiRequest;
 use App\Models\User;
 use App\Services\Ai\AiException;
 use App\Services\Ai\AiManager;
 use App\Services\Ai\Dto\ModelInfo;
+use App\Services\QueueHealth;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -18,7 +20,7 @@ use Inertia\Response;
 
 class OverviewController extends Controller
 {
-    public function dashboard(): Response
+    public function dashboard(QueueHealth $queue): Response
     {
         $totals = AiRequest::query()
             ->selectRaw('count(*) as requests, coalesce(sum(tokens_in + tokens_out), 0) as tokens, coalesce(sum(cost), 0) as cost')
@@ -37,7 +39,7 @@ class OverviewController extends Controller
         $modelHealth = AiRequest::query()
             ->where('created_at', '>=', now()->subDays(7))
             ->whereNotNull('model_slug')
-            ->selectRaw("model_slug, count(*) as total, sum(case when status = 'error' then 1 else 0 end) as errors, avg(latency_ms) as latency")
+            ->selectRaw("model_slug, count(*) as total, sum(case when status in ('error', 'failed') then 1 else 0 end) as errors, avg(latency_ms) as latency")
             ->groupBy('model_slug')
             ->orderByDesc('total')
             ->limit(6)
@@ -53,9 +55,39 @@ class OverviewController extends Controller
             ])
             ->all();
 
+        $queueHealth = $queue->readiness();
+        $stalledGenerations = $queue->stalledGenerations();
+        $failedJobs = $queue->failedJobs();
+
+        $alerts = [];
+
+        if ($stalledGenerations > 0) {
+            $alerts[] = [
+                'tone' => 'danger',
+                'title' => 'Generasi menunggu terlalu lama',
+                'detail' => $stalledGenerations.' generasi belum diproses lebih dari '.QueueHealth::WARNING_MINUTES.' menit — periksa worker antrean.',
+            ];
+        }
+
+        if (! $queueHealth['ready']) {
+            $alerts[] = [
+                'tone' => 'danger',
+                'title' => 'Worker antrean tidak berjalan',
+                'detail' => $queueHealth['detail'],
+            ];
+        }
+
+        if ($failedJobs > 0) {
+            $alerts[] = [
+                'tone' => 'warning',
+                'title' => 'Ada job gagal di antrean',
+                'detail' => $failedJobs.' job tercatat di failed_jobs. Jalankan `php artisan queue:failed` untuk meninjau.',
+            ];
+        }
+
         $readiness = [
             ['label' => 'Kunci platform AI', 'ready' => filled(config('services.openai.key')), 'detail' => (string) config('services.openai.base_url')],
-            ['label' => 'Queue worker', 'ready' => config('queue.default') !== 'sync', 'detail' => 'driver: '.config('queue.default')],
+            ['label' => 'Queue worker', ...$queueHealth],
             ['label' => 'Realtime (Reverb)', 'ready' => filled(config('reverb.apps.apps.0.key') ?? null), 'detail' => 'driver: '.config('broadcasting.default')],
             ['label' => 'Penyimpanan', 'ready' => is_writable(storage_path('app')), 'detail' => 'storage/app'],
             ['label' => 'Cache', 'ready' => true, 'detail' => 'driver: '.config('cache.default')],
@@ -91,6 +123,7 @@ class OverviewController extends Controller
             'trend' => $trend->all(),
             'modelHealth' => $modelHealth,
             'readiness' => $readiness,
+            'alerts' => $alerts,
             'recent' => AiRequest::query()->with('user:id,name')->latest()->limit(5)->get()->map(fn (AiRequest $request): array => [
                 'id' => $request->id,
                 'user' => (string) data_get($request, 'user.name', 'Sistem'),
@@ -171,7 +204,7 @@ class OverviewController extends Controller
             'label' => ['required', 'string', 'max:120'],
             'kind' => ['nullable', 'string', 'in:chat,image,embedding,audio,video,moderation'],
             'context_window' => ['nullable', 'integer', 'min:0'],
-            'provider_preset' => ['nullable', 'string', 'in:openai,openrouter,custom,platform'],
+            'provider_preset' => ['nullable', 'string', 'in:'.implode(',', [...array_keys(AiProvider::PRESETS), 'platform'])],
         ]);
 
         $preset = $data['provider_preset'] ?? null;

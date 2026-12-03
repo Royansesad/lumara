@@ -7,6 +7,7 @@ use App\Jobs\GenerateImage;
 use App\Models\AiProvider;
 use App\Models\AiRequest;
 use App\Models\Generation;
+use App\Models\User;
 use App\Services\Ai\AiException;
 use App\Services\Ai\AiManager;
 use App\Services\Ai\Dto\ModelInfo;
@@ -30,16 +31,18 @@ class ImageStudioController extends Controller
 
     private function studio(Request $request, string $kind, string $title, AiManager $ai, GenerationWatchdog $watchdog): Response
     {
+        $user = $request->user();
+        $providerId = $request->integer('provider_id') ?: null;
+
         if ($request->boolean('refresh')) {
             try {
-                $ai->forgetModelsFor($ai->credentialsFor($request->user()));
+                $ai->forgetModelsFor($ai->credentialsForProvider($user, $providerId));
             } catch (AiException) {
                 // Belum ada provider; tidak ada cache model untuk disegarkan.
             }
         }
 
-        $models = $this->imageModels($request, $ai);
-        $user = $request->user();
+        $models = $this->imageModels($request, $ai, $providerId);
 
         $averageLatency = AiRequest::query()
             ->where('user_id', $user->id)
@@ -52,8 +55,9 @@ class ImageStudioController extends Controller
             'kind' => $kind,
             'title' => $title,
             'providerReady' => $ai->hasProvider($user),
+            'providers' => $this->providers($user),
             'models' => $models,
-            'defaultModel' => $models[0]['id'] ?? '',
+            'defaultModel' => $this->defaultModel($models),
             'generations' => $this->generations($request, $kind, $watchdog),
             'stats' => [
                 'images_this_month' => Generation::query()
@@ -77,11 +81,14 @@ class ImageStudioController extends Controller
             'style' => ['nullable', 'string', 'max:60'],
             'count' => ['nullable', 'integer', 'min:1', 'max:4'],
             'model' => ['nullable', 'string', 'max:120'],
+            'provider_id' => ['nullable', 'integer', 'exists:ai_providers,id'],
             'source' => ['nullable', 'image', 'max:4096'],
         ]);
 
+        $providerId = isset($data['provider_id']) ? (int) $data['provider_id'] : null;
+
         try {
-            $credentials = $ai->credentialsFor($request->user());
+            $credentials = $ai->credentialsForProvider($request->user(), $providerId);
         } catch (AiException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         }
@@ -102,7 +109,7 @@ class ImageStudioController extends Controller
             ], 429);
         }
 
-        $models = $this->imageModels($request, $ai);
+        $models = $this->imageModels($request, $ai, $providerId);
         $available = array_column($models, 'id');
 
         $selectedModel = trim((string) ($data['model'] ?? ''));
@@ -156,20 +163,51 @@ class ImageStudioController extends Controller
     }
 
     /**
-     * Model gambar yang benar-benar dilaporkan endpoint provider (bukan katalog statis).
+     * Provider tersimpan & terhubung (aktif + kunci) untuk dipilih model custom.
+     *
+     * @return array<int, array{id: int, name: string, preset: string, base_url: string, is_default: bool}>
+     */
+    private function providers(?User $user): array
+    {
+        if (! $user instanceof User) {
+            return [];
+        }
+
+        return $user->aiProviders()
+            ->where('enabled', true)
+            ->orderByDesc('is_default')
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (AiProvider $provider): bool => $provider->hasKey())
+            ->map(fn (AiProvider $provider): array => [
+                'id' => $provider->id,
+                'name' => $provider->name,
+                'preset' => $provider->preset,
+                'base_url' => $provider->base_url,
+                'is_default' => $provider->is_default,
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Semua model gambar yang dilaporkan endpoint provider (bukan katalog
+     * statis dan bukan model LLM/chat), apa pun preset providernya. Kalau
+     * endpoint tidak mengembalikan model gambar sama sekali, pakai fallback
+     * model gambar per preset.
      *
      * @return array<int, array{id: string, label: string, kind: string, pricing: float, context: int|null}>
      */
-    private function imageModels(Request $request, AiManager $ai): array
+    private function imageModels(Request $request, AiManager $ai, ?int $providerId = null): array
     {
         try {
-            $credentials = $ai->credentialsFor($request->user());
+            $credentials = $ai->credentialsForProvider($request->user(), $providerId);
             $models = $ai->modelsFor($credentials);
         } catch (AiException) {
             return [];
         }
 
-        $images = array_map(fn (ModelInfo $model): array => [
+        $images = array_values(array_map(fn (ModelInfo $model): array => [
             'id' => $model->id,
             'label' => $model->label,
             'kind' => $model->kind,
@@ -178,13 +216,19 @@ class ImageStudioController extends Controller
         ], array_values(array_filter(
             $models,
             fn (ModelInfo $model): bool => $model->kind === 'image',
-        )));
+        ))));
 
-        $preset = str_contains($credentials->baseUrl, 'generativelanguage.googleapis.com')
-            ? 'gemini'
-            : $credentials->preset;
+        return $images !== [] ? $images : $this->fallbackImageModels($credentials->effectivePreset());
+    }
 
-        return $images !== [] ? $images : $this->fallbackImageModels($preset);
+    /**
+     * Default model gambar pertama.
+     *
+     * @param  array<int, array{id: string, label: string, kind: string, pricing: float, context: int|null}>  $models
+     */
+    private function defaultModel(array $models): string
+    {
+        return $models[0]['id'] ?? '';
     }
 
     /**
@@ -195,10 +239,7 @@ class ImageStudioController extends Controller
      */
     private function fallbackImageModels(string $preset): array
     {
-        $ids = match ($preset) {
-            'gemini' => AiProvider::GEMINI_IMAGE_MODELS,
-            default => [],
-        };
+        $ids = AiProvider::imageModelFallbacks($preset);
 
         return array_map(fn (string $id): array => [
             'id' => $id,

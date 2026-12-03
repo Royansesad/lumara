@@ -2,6 +2,7 @@ import { Head } from '@inertiajs/react';
 import { ArrowRight, ArrowUpRight, CalendarDays, ChevronDown, ChevronRight, ClipboardCopy, Clock, Mail, MessageSquare, Phone, Terminal, X } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { copyText } from '@/lib/clipboard';
 import { cn } from '@/lib/utils';
 
 const tickets = [
@@ -162,8 +163,13 @@ export default function AdminHelp({ channels }: { channels: { title: string; des
                                 <button
                                     type="button"
                                     onClick={() => {
-                                        void navigator.clipboard?.writeText('npx @lumara/doctor --check-cluster');
-                                        toast.success('Perintah disalin.');
+                                        void copyText('npx @lumara/doctor --check-cluster').then((copied) => {
+                                            if (copied) {
+                                                toast.success('Perintah disalin.');
+                                            } else {
+                                                toast.error('Gagal menyalin perintah.');
+                                            }
+                                        });
                                     }}
                                     aria-label="Salin perintah"
                                 >

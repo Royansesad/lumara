@@ -68,10 +68,19 @@ class GenerateImage implements ShouldQueue
         $credentials = null;
 
         try {
-            $credentials = $ai->credentialsFor($generation->user);
-            $client = $ai->clientFor($generation->user);
+            $credentials = $ai->credentialsForProvider($generation->user, $generation->ai_provider_id);
+            $client = $ai->clientForProvider($generation->user, $generation->ai_provider_id);
 
-            $model = $generation->model_slug ?: 'gpt-image-1';
+            $model = trim((string) $generation->model_slug);
+
+            if ($model === '') {
+                $model = $ai->imageModel($generation->user, $generation->ai_provider_id);
+            }
+
+            if ($model === '') {
+                throw new AiException('Provider AI Anda belum menyediakan model gambar. Pilih model gambar atau ketik id model custom.');
+            }
+
             $prompt = $this->promptFor($generation);
             $options = [
                 'count' => $generation->count,

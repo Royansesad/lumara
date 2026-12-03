@@ -3,8 +3,10 @@ import { ArrowUp, ChevronDown, ChevronUp, Copy, Download, Menu, MoreVertical, Pa
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { AttachmentChips, AttachmentPicker } from '@/components/lumara/attachment-picker';
+import { Markdown } from '@/components/lumara/markdown';
 import { api, streamChat } from '@/lib/api';
 import { type Attachment, buildPrompt } from '@/lib/attachments';
+import { copyText } from '@/lib/clipboard';
 import { highlightCode, htmlDocument, isHtmlArtifact, splitContent } from '@/lib/code-blocks';
 import { cn } from '@/lib/utils';
 import type { ChatMessage, ConversationDetail, ConversationSummary, ModelOption, WorkspaceSummary } from '@/types/lumara';
@@ -194,8 +196,13 @@ export default function ChatShow({ conversation, conversations, catalog, default
         try {
             const result = await api.post<{ token: string }>(`/chat/${conversation.uuid}/bagikan`, {});
             setShareToken(result.token);
-            await copyText(`${window.location.origin}/bagikan/${result.token}`);
-            toast.success('Tautan baca-saja disalin ke clipboard.');
+            const copied = await copyText(`${window.location.origin}/bagikan/${result.token}`);
+
+            if (copied) {
+                toast.success('Tautan baca-saja disalin ke clipboard.');
+            } else {
+                toast.error('Tautan berhasil dibuat, tetapi gagal disalin otomatis.');
+            }
         } catch {
             toast.error('Gagal membuat tautan bagikan.');
         }
@@ -396,7 +403,7 @@ export default function ChatShow({ conversation, conversations, catalog, default
                                                 part.type === 'code' ? (
                                                     <CodeCard key={index} language={part.language} code={part.content} />
                                                 ) : (
-                                                    <p key={index} className="whitespace-pre-wrap text-[14px] leading-6">{part.content}</p>
+                                                    <Markdown key={index} content={part.content} className="leading-6" />
                                                 ),
                                             )}
                                         </div>
@@ -422,7 +429,7 @@ export default function ChatShow({ conversation, conversations, catalog, default
                                                 part.type === 'code' ? (
                                                     <CodeCard key={index} language={part.language} code={part.content} live={message.id === 0} />
                                                 ) : (
-                                                    <p key={index} className="whitespace-pre-wrap text-[14px] leading-[1.75] text-foreground/90">{part.content}</p>
+                                                    <Markdown key={index} content={part.content} className="text-foreground/90" />
                                                 ),
                                             )}
                                             {message.id === 0 && <span className="inline-block size-2 animate-pulse rounded-full bg-violet" />}
@@ -541,8 +548,17 @@ export default function ChatShow({ conversation, conversations, catalog, default
                                     className="grid size-6 place-items-center rounded-md hover:bg-secondary"
                                     aria-label="Salin"
                                     onClick={() => {
-                                        void copyText(activeArtifact?.code ?? '');
-                                        toast.success('Kode disalin ke clipboard.');
+                                        if (!activeArtifact) {
+                                            return;
+                                        }
+
+                                        void copyText(activeArtifact.code).then((copied) => {
+                                            if (copied) {
+                                                toast.success('Kode disalin ke clipboard.');
+                                            } else {
+                                                toast.error('Gagal menyalin kode ke clipboard.');
+                                            }
+                                        });
                                     }}
                                 >
                                     <Copy className="size-3.5" />
@@ -653,7 +669,14 @@ function CodeCard({ language, code, live = false }: { language: string; code: st
     const collapsed = collapsible && !expanded;
 
     const copy = async () => {
-        await copyText(code);
+        const copied = await copyText(code);
+
+        if (!copied) {
+            toast.error('Gagal menyalin kode ke clipboard.');
+
+            return;
+        }
+
         setCopied(true);
         toast.success('Kode disalin ke clipboard.');
         window.setTimeout(() => setCopied(false), 1600);
@@ -775,14 +798,6 @@ function downloadText(fileName: string, text: string): void {
     link.download = fileName;
     link.click();
     URL.revokeObjectURL(url);
-}
-
-async function copyText(text: string): Promise<void> {
-    if (text === '') {
-        return;
-    }
-
-    await navigator.clipboard.writeText(text);
 }
 
 function formatTokens(value: number): string {

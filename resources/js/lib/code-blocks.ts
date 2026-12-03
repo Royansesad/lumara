@@ -101,10 +101,12 @@ export function isHtmlArtifact(artifact: { language: string; code: string }): bo
 
 /**
  * Pratinjau menjalankan HTML/JS buatan model. Sandbox iframe tidak memblokir
- * permintaan jaringan, jadi CSP ini menutup jalur exfiltrasi data.
+ * permintaan jaringan, jadi CSP ini menutup jalur exfiltrasi data. Hanya
+ * CDN Tailwind dan Google Fonts yang diizinkan karena model sering memakainya
+ * untuk styling; origin lain tetap diblokir.
  */
 const PREVIEW_CSP =
-    "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'";
+    "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; img-src data: blob:; font-src https://fonts.gstatic.com data:; media-src data: blob:; script-src 'unsafe-inline' https://cdn.tailwindcss.com; connect-src 'none'; form-action 'none'; base-uri 'none'";
 
 function withPreviewCsp(document: string): string {
     const meta = `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}" />`;

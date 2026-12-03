@@ -50,9 +50,44 @@ class AiManager
         );
     }
 
+    /**
+     * Kredensial provider yang disimpan pengguna. `providerId` null memakai
+     * provider default/aktif seperti sebelumnya; id eksplisit memilih satu
+     * provider tersimpan untuk model custom.
+     */
+    public function credentialsForProvider(User $user, ?int $providerId = null): ProviderCredentials
+    {
+        if ($providerId === null) {
+            return $this->credentialsFor($user);
+        }
+
+        $provider = $user->aiProviders()
+            ->where('enabled', true)
+            ->whereKey($providerId)
+            ->get()
+            ->first(fn (AiProvider $candidate): bool => $candidate->hasKey());
+
+        if (! $provider instanceof AiProvider) {
+            throw new AiException('Provider AI yang dipilih tidak aktif, bukan milik Anda, atau tidak memiliki kunci API.');
+        }
+
+        return new ProviderCredentials(
+            providerId: $provider->id,
+            name: $provider->name,
+            preset: $provider->preset,
+            baseUrl: $provider->base_url,
+            apiKey: (string) $provider->api_key,
+        );
+    }
+
     public function clientFor(User $user): OpenAiCompatibleClient
     {
         return new OpenAiCompatibleClient($this->credentialsFor($user));
+    }
+
+    public function clientForProvider(User $user, ?int $providerId = null): OpenAiCompatibleClient
+    {
+        return new OpenAiCompatibleClient($this->credentialsForProvider($user, $providerId));
     }
 
     public function hasProvider(User $user): bool
@@ -145,16 +180,17 @@ class AiManager
         return $model ?: $preferred;
     }
 
-    public function imageModel(User $user): string
+    /**
+     * Model gambar aktif: pilih model gambar yang dilaporkan provider lebih
+     * dulu, lalu model gambar ter-seed untuk preset, lalu fallback per preset.
+     * Tidak mengasumsikan Gemini atau gpt-image-1.
+     */
+    public function imageModel(User $user, ?int $providerId = null): string
     {
-        $fallback = 'gpt-image-1';
+        $credentials = null;
 
         try {
-            $credentials = $this->credentialsFor($user);
-
-            if ($credentials->preset === 'gemini') {
-                $fallback = AiProvider::GEMINI_IMAGE_MODELS[0];
-            }
+            $credentials = $this->credentialsForProvider($user, $providerId);
 
             foreach ($this->modelsFor($credentials) as $model) {
                 if ($model->kind === 'image') {
@@ -162,10 +198,26 @@ class AiManager
                 }
             }
         } catch (AiException) {
-            // Fall through to the default image model.
+            // Fall through to seeded/fallback image models.
         }
 
-        return $fallback;
+        $preset = $credentials !== null ? $credentials->effectivePreset() : 'platform';
+
+        $seeded = AiModel::query()
+            ->where('is_active', true)
+            ->where('kind', 'image')
+            ->whereIn('provider_preset', [$preset, 'platform'])
+            ->orderByDesc('is_default')
+            ->orderBy('sort')
+            ->value('slug');
+
+        if (is_string($seeded) && $seeded !== '') {
+            return $seeded;
+        }
+
+        $fallbacks = AiProvider::imageModelFallbacks($preset);
+
+        return $fallbacks[0] ?? '';
     }
 
     /**

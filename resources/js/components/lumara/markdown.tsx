@@ -3,11 +3,14 @@ import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import remarkGfm from 'remark-gfm';
+import { toast } from 'sonner';
 import 'highlight.js/styles/github-dark.css';
+import { copyText } from '@/lib/clipboard';
+import { cn } from '@/lib/utils';
 
-export function Markdown({ content }: { content: string }) {
+export function Markdown({ content, className }: { content: string; className?: string }) {
     return (
-        <div className="lumara-markdown">
+        <div className={cn('lumara-markdown', className)}>
             <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
                 rehypePlugins={[rehypeHighlight]}
@@ -29,12 +32,18 @@ export function Markdown({ content }: { content: string }) {
 function CodeBlock({ children }: { children: React.ReactNode }) {
     const [copied, setCopied] = useState(false);
 
-    const copy = () => {
+    const copy = async () => {
         const text = extractText(children);
-        void navigator.clipboard.writeText(text).then(() => {
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1600);
-        });
+        const copied = await copyText(text);
+
+        if (!copied) {
+            toast.error('Gagal menyalin kode ke clipboard.');
+
+            return;
+        }
+
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1600);
     };
 
     return (

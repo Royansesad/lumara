@@ -205,6 +205,37 @@ it('retries a transient connection failure before failing with a clear reason', 
         ->and($generation->error)->toContain('generativelanguage.googleapis.com');
 });
 
+it('explains zero image quota and does not retry', function () {
+    $attempts = 0;
+
+    Http::fake(function () use (&$attempts) {
+        $attempts++;
+
+        return Http::response([
+            'error' => [
+                'code' => 429,
+                'message' => 'You exceeded your current quota, please check your plan and billing details. '
+                    .'Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, '
+                    .'limit: 0, model: gemini-2.5-flash-preview-image. Please retry in 5h19m46.322352742s.',
+                'status' => 'RESOURCE_EXHAUSTED',
+            ],
+        ], 429);
+    });
+
+    $provider = geminiProviderFor(User::factory()->create(['email_verified_at' => now()]));
+    $generation = geminiGeneration($provider);
+
+    (new GenerateImage($generation->id))->handle(app(AiManager::class), app(UsageRecorder::class));
+
+    $generation->refresh();
+
+    expect($attempts)->toBe(1)
+        ->and($generation->status)->toBe('failed')
+        ->and($generation->error)->toContain('limit 0')
+        ->and($generation->error)->toContain('billing')
+        ->and($generation->error)->toContain('5 jam 19 menit');
+});
+
 it('keeps the gemini image model selector populated when no image models are reported', function () {
     $user = User::factory()->create(['email_verified_at' => now()]);
     geminiProviderFor($user);

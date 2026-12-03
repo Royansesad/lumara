@@ -1,6 +1,7 @@
 import { Head } from '@inertiajs/react';
 import { Copy, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { copyText } from '@/lib/clipboard';
 
 type Token = { label: string; prefix: string; created_at: string; last_used_at: string; status: string };
 
@@ -21,9 +22,14 @@ const logs = [
 ];
 
 export default function AdminApi({ baseUrl, tokens }: { baseUrl: string; tokens: Token[] }) {
-    const copy = (value: string) => {
-        void navigator.clipboard?.writeText(value);
-        toast.success('Disalin ke clipboard.');
+    const copy = async (value: string) => {
+        const copied = await copyText(value);
+
+        if (copied) {
+            toast.success('Disalin ke clipboard.');
+        } else {
+            toast.error('Gagal menyalin ke clipboard.');
+        }
     };
 
     return (
@@ -74,7 +80,7 @@ export default function AdminApi({ baseUrl, tokens }: { baseUrl: string; tokens:
                                             {token.status === 'aktif' ? 'Aktif' : 'Dicabut'}
                                         </span>
                                         <div className="ml-auto flex items-center gap-2 text-muted-foreground">
-                                            <button type="button" onClick={() => copy(token.prefix)} aria-label="Salin kunci">
+                                            <button type="button" onClick={() => void copy(token.prefix)} aria-label="Salin kunci">
                                                 <Copy className="size-3.5" />
                                             </button>
                                             <button type="button" onClick={() => toast.info('Pencabutan kunci belum diaktifkan.')} aria-label="Cabut kunci">
@@ -187,7 +193,7 @@ export default function AdminApi({ baseUrl, tokens }: { baseUrl: string; tokens:
                             </div>
                             <button
                                 type="button"
-                                onClick={() => copy(`curl ${baseUrl}/chat/completions`)}
+                                onClick={() => void copy(`curl ${baseUrl}/chat/completions`)}
                                 className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-[9.5px] font-medium"
                             >
                                 <Copy className="size-3" />

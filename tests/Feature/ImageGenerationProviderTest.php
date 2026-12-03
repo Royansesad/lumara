@@ -358,6 +358,64 @@ it('serves generated images from a host-relative URL', function () {
         ->assertJsonPath('images.0', '/storage/generations/a.png');
 });
 
+it('offers a non-Gemini provider image model fallback when the provider returns no models', function () {
+    $user = User::factory()->create(['email_verified_at' => now()]);
+
+    AiProvider::create([
+        'user_id' => $user->id,
+        'name' => 'OpenRouter uji',
+        'preset' => 'openrouter',
+        'base_url' => AiProvider::defaultBaseUrl('openrouter'),
+        'api_key' => 'sk-or-uji-123456',
+        'is_default' => true,
+        'enabled' => true,
+    ]);
+
+    Http::fake([
+        'openrouter.ai/api/v1/models' => Http::response(['data' => []]),
+    ]);
+
+    $models = $this->actingAs($user)
+        ->get(route('studio.text'))
+        ->assertOk()
+        ->viewData('page')['props']['models'];
+
+    expect(array_column($models, 'id'))->toContain('google/gemini-2.5-flash-image')
+        ->and(array_column($models, 'id'))->toContain('openai/gpt-image-1')
+        ->and($models[0]['kind'])->toBe('image');
+});
+
+it('prefers image models reported by a non-Gemini provider over fallbacks, not LLM models', function () {
+    $user = User::factory()->create(['email_verified_at' => now()]);
+
+    AiProvider::create([
+        'user_id' => $user->id,
+        'name' => 'OpenRouter uji',
+        'preset' => 'openrouter',
+        'base_url' => AiProvider::defaultBaseUrl('openrouter'),
+        'api_key' => 'sk-or-uji-123456',
+        'is_default' => true,
+        'enabled' => true,
+    ]);
+
+    Http::fake([
+        'openrouter.ai/api/v1/models' => Http::response(['data' => [
+            ['id' => 'openai/gpt-4o', 'name' => 'OpenAI: GPT-4o'],
+            ['id' => 'acme/painter-x', 'name' => 'Painter X', 'architecture' => ['output_modalities' => ['image']]],
+        ]]),
+    ]);
+
+    $models = $this->actingAs($user)
+        ->get(route('studio.text'))
+        ->assertOk()
+        ->viewData('page')['props']['models'];
+
+    expect($models)->toHaveCount(1)
+        ->and($models[0]['id'])->toBe('acme/painter-x')
+        ->and($models[0]['kind'])->toBe('image')
+        ->and(array_column($models, 'id'))->not->toContain('openai/gpt-4o');
+});
+
 it('classifies models as images from the provider output modalities', function () {
     Http::fake([
         'openrouter.ai/api/v1/models' => Http::response(['data' => [

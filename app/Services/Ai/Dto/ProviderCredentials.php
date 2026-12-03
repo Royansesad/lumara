@@ -2,6 +2,8 @@
 
 namespace App\Services\Ai\Dto;
 
+use App\Models\AiProvider;
+
 class ProviderCredentials
 {
     public function __construct(
@@ -16,5 +18,13 @@ class ProviderCredentials
     public function modelsUrl(): string
     {
         return rtrim($this->baseUrl, '/').'/models';
+    }
+
+    /**
+     * Preset efektif setelah mempertimbangkan base URL, bukan hanya kolom preset.
+     */
+    public function effectivePreset(): string
+    {
+        return AiProvider::effectivePreset($this->preset, $this->baseUrl);
     }
 }

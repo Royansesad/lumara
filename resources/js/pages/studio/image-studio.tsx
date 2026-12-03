@@ -7,10 +7,19 @@ import { disconnectEcho, getEcho } from '@/lib/echo';
 import { cn } from '@/lib/utils';
 import type { GenerationRecord, LumaraUser, ModelOption } from '@/types/lumara';
 
+type ImageProvider = {
+    id: number;
+    name: string;
+    preset: string;
+    base_url: string;
+    is_default: boolean;
+};
+
 type Props = {
     kind: 'text-to-image' | 'sketch-to-image';
     title: string;
     providerReady: boolean;
+    providers: ImageProvider[];
     generations: GenerationRecord[];
     aspectRatios: string[];
     styles: string[];
@@ -21,7 +30,7 @@ type Props = {
 
 const styleOptions = ['Sinematik', 'Ilustrasi', 'Foto Realistis', 'Minimalis', 'Kartun 3D'];
 
-export default function ImageStudio({ kind, title, providerReady, generations, aspectRatios, styles, models, defaultModel, stats }: Props) {
+export default function ImageStudio({ kind, title, providerReady, providers, generations, aspectRatios, styles, models, defaultModel, stats }: Props) {
     const page = usePage<{ auth: { user: LumaraUser }; workspace: { token_limit: number }; realtime: { enabled: boolean } }>();
     const [items, setItems] = useState(generations);
     const [prompt, setPrompt] = useState('');
@@ -31,6 +40,7 @@ export default function ImageStudio({ kind, title, providerReady, generations, a
     const CUSTOM_MODEL_VALUE = '__custom__';
     const isCustomModel = model === CUSTOM_MODEL_VALUE;
     const effectiveModel = isCustomModel ? customModelId.trim() : model;
+    const [providerId, setProviderId] = useState<number | null>(providers.find((provider) => provider.is_default)?.id ?? providers[0]?.id ?? null);
     const [ratio, setRatio] = useState('1:1');
     const [count, setCount] = useState(1);
     const [busy, setBusy] = useState(false);
@@ -132,11 +142,11 @@ export default function ImageStudio({ kind, title, providerReady, generations, a
 
         router.get(
             window.location.pathname,
-            { refresh: 1 },
+            { refresh: 1, provider_id: providerId ?? undefined },
             {
                 preserveState: true,
                 preserveScroll: true,
-                only: ['models', 'defaultModel', 'providerReady'],
+                only: ['models', 'defaultModel', 'providerReady', 'providers'],
                 onSuccess: () => toast.success('Daftar model disegarkan dari provider.'),
                 onError: () => toast.error('Gagal memuat ulang daftar model.'),
                 onFinish: () => setRefreshing(false),
@@ -159,6 +169,10 @@ export default function ImageStudio({ kind, title, providerReady, generations, a
             form.append('style', style);
             form.append('count', String(count));
             form.append('model', effectiveModel);
+
+            if (isCustomModel && providerId !== null) {
+                form.append('provider_id', String(providerId));
+            }
 
             if (file) {
                 form.append('source', file);
@@ -314,13 +328,36 @@ export default function ImageStudio({ kind, title, providerReady, generations, a
                                     </p>
                                 )}
                                 {isCustomModel && (
-                                    <input
-                                        value={customModelId}
-                                        onChange={(event) => setCustomModelId(event.target.value)}
-                                        placeholder="Ketik id model, mis. gpt-image-1"
-                                        className="mt-1.5 w-full rounded-lg border border-border bg-background px-2.5 py-2 text-[11px] outline-none focus:border-violet/40"
-                                        aria-label="Id model custom"
-                                    />
+                                    <>
+                                        <input
+                                            value={customModelId}
+                                            onChange={(event) => setCustomModelId(event.target.value)}
+                                            placeholder="Ketik id model, mis. gpt-image-1"
+                                            className="mt-1.5 w-full rounded-lg border border-border bg-background px-2.5 py-2 text-[11px] outline-none focus:border-violet/40"
+                                            aria-label="Id model custom"
+                                        />
+                                        <label className="mt-1.5 block">
+                                            <span className="mb-1 block text-[10px] font-medium text-muted-foreground">Provider</span>
+                                            <select
+                                                value={providerId ?? ''}
+                                                onChange={(event) => setProviderId(event.target.value === '' ? null : Number(event.target.value))}
+                                                aria-label="Pilih provider"
+                                                className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-[11px] outline-none focus:border-violet/40"
+                                            >
+                                                <option value="">Provider default</option>
+                                                {providers.map((provider) => (
+                                                    <option key={provider.id} value={provider.id}>
+                                                        {provider.name} ({provider.preset})
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </label>
+                                        {providers.length === 0 && (
+                                            <p className="mt-1.5 text-[10px] text-amber-700">
+                                                Belum ada provider tersimpan/terhubung. <Link href="/settings/provider" className="underline">Tambah provider</Link>.
+                                            </p>
+                                        )}
+                                    </>
                                 )}
                             </div>
 

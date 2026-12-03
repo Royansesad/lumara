@@ -84,7 +84,9 @@ class ChatStreamController extends Controller
         $dropped = $selection['dropped'];
         $truncated = $selection['truncated'];
         $payload = array_merge([['role' => 'system', 'content' => $systemPrompt]], $selection['messages']);
-        $candidates = $this->candidateModels($ai, $user, $model);
+        $gemini = $credentials->preset === 'gemini'
+            || str_contains($credentials->baseUrl, 'generativelanguage.googleapis.com');
+        $candidates = $this->candidateModels($ai, $user, $model, $gemini);
 
         $conversationId = $conversation->id;
 
@@ -100,17 +102,24 @@ class ChatStreamController extends Controller
             $lastCheckpoint = 0.0;
             $startedAt = microtime(true);
 
-            while (ob_get_level() > 0) {
-                ob_end_flush();
+            // Saat pengujian, buffer milik test harness harus dipertahankan agar
+            // streamedContent() bisa menangkap keluaran SSE.
+            if (! app()->runningUnitTests()) {
+                while (ob_get_level() > 0) {
+                    ob_end_flush();
+                }
             }
 
             echo ": lumara\n\n";
             flush();
 
             try {
+                $answered = false;
+
                 foreach ($candidates as $index => $candidate) {
                     $usedModel = $candidate;
                     $attempt = 0;
+                    $finishReason = null;
 
                     while (true) {
                         $attempt++;
@@ -168,6 +177,19 @@ class ChatStreamController extends Controller
                             continue 2;
                         }
                     }
+
+                    // Kandidat yang sudah mengirim teks adalah jawaban final.
+                    // Melanjutkan ke kandidat berikutnya akan menambah jawaban
+                    // kedua atau mengubah respons sukses menjadi galat.
+                    if ($full !== '') {
+                        $answered = true;
+
+                        break;
+                    }
+                }
+
+                if (! $answered) {
+                    throw new AiException('Provider tidak mengirim jawaban. Coba lagi atau pilih model lain.');
                 }
 
                 if ($finishReason === 'length') {
@@ -321,7 +343,7 @@ class ChatStreamController extends Controller
      *
      * @return array<int, string>
      */
-    private function candidateModels(AiManager $ai, User $user, string $primary): array
+    private function candidateModels(AiManager $ai, User $user, string $primary, bool $gemini): array
     {
         $candidates = [$primary];
 
@@ -336,11 +358,54 @@ class ChatStreamController extends Controller
                 break;
             }
 
-            if ($alternative['kind'] === 'chat' && ! in_array($alternative['id'], $candidates, true)) {
-                $candidates[] = $alternative['id'];
+            if ($alternative['kind'] !== 'chat' || in_array($alternative['id'], $candidates, true)) {
+                continue;
             }
+
+            if ($gemini && ! $this->supportsGeminiChat($alternative['id'])) {
+                continue;
+            }
+
+            $candidates[] = $alternative['id'];
         }
 
         return $candidates;
+    }
+
+    /**
+     * Katalog Gemini memuat model agen/eksperimental yang tidak mendukung
+     * percakapan multi-turn lewat endpoint chat. Model seperti itu tidak layak
+     * dijadikan fallback karena selalu menolak riwayat percakapan.
+     */
+    private function supportsGeminiChat(string $model): bool
+    {
+        $model = strtolower($model);
+
+        foreach ([
+            'antigravity',
+            'deep-research',
+            'computer-use',
+            'robotics',
+            'live',
+            'translate',
+            'aqa',
+            'decision',
+            'lyria',
+            'genie',
+            'imagen',
+            'image',
+            'nano-banana',
+            'embedding',
+            'tts',
+            'audio',
+            'sora',
+            'veo',
+        ] as $unsupported) {
+            if (str_contains($model, $unsupported)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

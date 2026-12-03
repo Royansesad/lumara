@@ -47,6 +47,26 @@ class AiProvider extends Model
     ];
 
     /**
+     * Model gambar fallback per preset provider. Hanya dipakai ketika endpoint
+     * provider tidak mengembalikan daftar model gambar; pilihan utama tetap
+     * model yang dilaporkan provider. Preset custom kosong karena tidak ada
+     * model yang bisa dipastikan tersedia di gateway pihak ketiga.
+     *
+     * @var array<string, array<int, string>>
+     */
+    public const IMAGE_MODEL_FALLBACKS = [
+        'openai' => ['gpt-image-1', 'dall-e-3'],
+        'gemini' => self::GEMINI_IMAGE_MODELS,
+        'openrouter' => [
+            'google/gemini-2.5-flash-image',
+            'google/gemini-3-pro-image-preview',
+            'openai/gpt-image-1',
+            'black-forest-labs/flux.2-pro',
+        ],
+        'custom' => [],
+    ];
+
+    /**
      * @return array<string, string>
      */
     protected function casts(): array
@@ -99,5 +119,38 @@ class AiProvider extends Model
             'custom' => 'https://api.example.com/v1',
             default => 'https://api.openai.com/v1',
         };
+    }
+
+    /**
+     * Model gambar fallback untuk sebuah preset provider.
+     *
+     * @return array<int, string>
+     */
+    public static function imageModelFallbacks(string $preset): array
+    {
+        return self::IMAGE_MODEL_FALLBACKS[$preset] ?? [];
+    }
+
+    /**
+     * Preset efektif setelah mempertimbangkan base URL, bukan hanya kolom preset.
+     * Provider custom yang mengarah ke Gemini/OpenRouter/OpenAI tetap terdeteksi.
+     */
+    public static function effectivePreset(string $preset, ?string $baseUrl = null): string
+    {
+        $baseUrl = strtolower((string) $baseUrl);
+
+        if (str_contains($baseUrl, 'generativelanguage.googleapis.com')) {
+            return 'gemini';
+        }
+
+        if (str_contains($baseUrl, 'openrouter.ai')) {
+            return 'openrouter';
+        }
+
+        if (str_contains($baseUrl, 'api.openai.com')) {
+            return 'openai';
+        }
+
+        return $preset === '' ? 'custom' : $preset;
     }
 }

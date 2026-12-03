@@ -1,6 +1,7 @@
 import { Head } from '@inertiajs/react';
 import { ArrowRight, ChevronRight, Copy, FileText, Info, Lightbulb, List, Search, Settings2, ShieldCheck, Sparkles, Terminal } from 'lucide-react';
 import { toast } from 'sonner';
+import { copyText } from '@/lib/clipboard';
 
 export default function AdminDocs({ sections }: { sections: { title: string; body: string }[] }) {
     const topics = ['Memulai Cepat', 'Manajemen', 'Aturan & Pipi', 'Referensi AP'];
@@ -106,8 +107,13 @@ export default function AdminDocs({ sections }: { sections: { title: string; bod
                                 <button
                                     type="button"
                                     onClick={() => {
-                                        void navigator.clipboard?.writeText("import { LumaraClient } from '@lumara/sdk'");
-                                        toast.success('Kode disalin.');
+                                        void copyText("import { LumaraClient } from '@lumara/sdk'").then((copied) => {
+                                            if (copied) {
+                                                toast.success('Kode disalin.');
+                                            } else {
+                                                toast.error('Gagal menyalin kode.');
+                                            }
+                                        });
                                     }}
                                     className="ml-auto inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-1 text-[8.5px] text-white"
                                 >

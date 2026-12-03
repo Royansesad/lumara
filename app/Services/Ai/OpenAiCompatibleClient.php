@@ -2,6 +2,7 @@
 
 namespace App\Services\Ai;
 
+use App\Models\AiProvider;
 use App\Services\Ai\Dto\ChatChunk;
 use App\Services\Ai\Dto\ModelInfo;
 use App\Services\Ai\Dto\ProviderCredentials;
@@ -214,11 +215,22 @@ class OpenAiCompatibleClient
      */
     public function generateImage(string $prompt, array $options = []): array
     {
-        $model = (string) ($options['model'] ?? 'gpt-image-1');
+        $model = trim((string) ($options['model'] ?? ''));
+
+        if ($model === '') {
+            $model = $this->providerFallbackImageModel();
+        }
 
         if ($this->isGemini()) {
             $model = $this->normalizeGeminiModel($model);
         }
+
+        if ($model === '') {
+            throw new AiException('Model gambar belum ditentukan. Pilih model gambar dari provider atau ketik id model custom.');
+        }
+
+        // Teruskan model yang sudah diresolusi agar route & payload konsisten.
+        $options['model'] = $model;
 
         if ($this->isGeminiImagenModel($model)) {
             return $this->generateImagenImage($prompt, $options);
@@ -243,11 +255,22 @@ class OpenAiCompatibleClient
      */
     public function editImage(string $imagePath, string $prompt, array $options = []): array
     {
-        $model = (string) ($options['model'] ?? 'gpt-image-1');
+        $model = trim((string) ($options['model'] ?? ''));
+
+        if ($model === '') {
+            $model = $this->providerFallbackImageModel();
+        }
 
         if ($this->isGemini()) {
             $model = $this->normalizeGeminiModel($model);
         }
+
+        if ($model === '') {
+            throw new AiException('Model gambar belum ditentukan. Pilih model gambar dari provider atau ketik id model custom.');
+        }
+
+        // Teruskan model yang sudah diresolusi agar route & payload konsisten.
+        $options['model'] = $model;
 
         if ($this->isGeminiImagenModel($model)) {
             throw new AiException('Model Imagen hanya membuat gambar dari teks. Pilih model Gemini image (mis. gemini-2.5-flash-image) untuk mengedit sketsa.');
@@ -274,7 +297,7 @@ class OpenAiCompatibleClient
     {
         try {
             $response = $this->request()->timeout(180)->post($this->url('images/generations'), [
-                'model' => $this->normalizeModel((string) ($options['model'] ?? 'gpt-image-1')),
+                'model' => $this->normalizeModel((string) ($options['model'] ?? $this->providerFallbackImageModel())),
                 'prompt' => $prompt,
                 'n' => $this->imageCount($options),
                 'size' => $options['size'] ?? '1024x1024',
@@ -305,7 +328,7 @@ class OpenAiCompatibleClient
                 ])
                 ->timeout(180)
                 ->post($this->url('images/edits'), [
-                    'model' => $this->normalizeModel((string) ($options['model'] ?? 'gpt-image-1')),
+                    'model' => $this->normalizeModel((string) ($options['model'] ?? $this->providerFallbackImageModel())),
                     'prompt' => $prompt,
                     'n' => $this->imageCount($options),
                     'size' => $options['size'] ?? '1024x1024',
@@ -391,9 +414,89 @@ class OpenAiCompatibleClient
     {
         $message = strtolower((string) $message);
 
-        return str_contains($message, 'quota')
-            || str_contains($message, 'exhaust')
-            || str_contains($message, 'billing');
+        if ($message === '') {
+            return false;
+        }
+
+        // Google menandai kuota yang benar-benar nol dengan "limit: 0".
+        // Retry tidak akan menolong; perlu billing atau kuota baru.
+        if (str_contains($message, 'limit: 0') || str_contains($message, 'billing') || str_contains($message, 'credit')) {
+            return true;
+        }
+
+        // Kuota harian baru pulih setelah reset, bukan dalam hitungan detik.
+        if (str_contains($message, 'per day') || str_contains($message, 'daily')) {
+            return true;
+        }
+
+        // Batas per menit masih layak dicoba ulang setelah jeda.
+        if (str_contains($message, 'per minute') || str_contains($message, 'rate limit')) {
+            return false;
+        }
+
+        return str_contains($message, 'quota') || str_contains($message, 'exhaust');
+    }
+
+    private function isZeroQuota(?string $message): bool
+    {
+        return preg_match('/limit:\s*0\b/i', (string) $message) === 1;
+    }
+
+    private function rateLimitMessage(?string $message): string
+    {
+        $retry = $this->retryDelay($message);
+        $suffix = $retry === null ? '' : " Coba lagi dalam {$retry}.";
+
+        if ($this->isZeroQuota($message)) {
+            return 'Model ini tidak memiliki kuota pada paket/free tier Anda (limit 0). '
+                .'Aktifkan billing di dashboard provider atau pilih model/provider lain.'.$suffix;
+        }
+
+        if ($this->isQuotaExhausted($message)) {
+            return 'Kuota atau kredit provider habis (429). Periksa kuota/billing di dashboard provider.'.$suffix;
+        }
+
+        return 'Terlalu banyak permintaan (429).'.($suffix !== '' ? $suffix : ' Coba lagi beberapa saat.');
+    }
+
+    /**
+     * Ambil jeda retry dari pesan provider ("Please retry in 5h19m46s").
+     */
+    private function retryDelay(?string $message): ?string
+    {
+        $unit = '(?:hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)';
+        $duration = '[0-9]+(?:\.[0-9]+)?\s*'.$unit.'(?:\s*[0-9]+(?:\.[0-9]+)?\s*'.$unit.')*';
+
+        if (preg_match('/(?:retry|try(?:\s+again)?)\s+(?:in|after)\s+('.$duration.')/i', (string) $message, $matches) !== 1) {
+            return null;
+        }
+
+        preg_match_all('/([0-9]+(?:\.[0-9]+)?)\s*('.$unit.')/i', $matches[1], $parts, PREG_SET_ORDER);
+
+        $seconds = 0.0;
+
+        foreach ($parts as $part) {
+            $value = (float) $part[1];
+            $seconds += match (strtolower($part[2][0])) {
+                'h' => $value * 3600,
+                'm' => $value * 60,
+                default => $value,
+            };
+        }
+
+        if ($seconds <= 0) {
+            return null;
+        }
+
+        if ($seconds >= 3600) {
+            return sprintf('%d jam %d menit', intdiv((int) $seconds, 3600), intdiv((int) $seconds % 3600, 60));
+        }
+
+        if ($seconds >= 60) {
+            return sprintf('%d menit', intdiv((int) $seconds, 60));
+        }
+
+        return sprintf('%d detik', max(1, (int) ceil($seconds)));
     }
 
     private function connectionFailure(ConnectionException $exception): AiException
@@ -421,9 +524,7 @@ class OpenAiCompatibleClient
             $status === 401 => 'Kunci API ditolak (401). Periksa kembali kunci dan provider yang dipilih.',
             $status === 402 => 'Kredit provider habis (402). Top up di dashboard provider Anda.',
             $status === 404 => 'Endpoint model tidak ditemukan (404). Periksa base URL dan nama model.'.$this->gemini404Hint()." {$detail}",
-            $status === 429 => $this->isQuotaExhausted($message)
-                ? 'Kuota atau kredit provider habis (429). Periksa kuota/billing di dashboard provider, lalu coba lagi setelah kuota tersedia.'
-                : 'Terlalu banyak permintaan (429). Coba lagi beberapa saat.',
+            $status === 429 => $this->rateLimitMessage($message),
             $status >= 500 => "Provider sedang bermasalah ({$status}). Coba lagi nanti.",
             default => "Permintaan gagal ({$status}): {$detail}",
         };
@@ -490,7 +591,7 @@ class OpenAiCompatibleClient
      */
     private function generateImagenImage(string $prompt, array $options): array
     {
-        $model = $this->normalizeGeminiModel((string) ($options['model'] ?? 'imagen-4.0-generate-001'));
+        $model = $this->normalizeGeminiModel((string) ($options['model'] ?? ''));
         $url = $this->geminiNativeBaseUrl().'/models/'.rawurlencode($model).':predict';
 
         $parameters = [
@@ -739,8 +840,17 @@ class OpenAiCompatibleClient
 
     private function isOpenRouter(): bool
     {
-        return $this->credentials->preset === 'openrouter'
-            || str_contains($this->credentials->baseUrl, 'openrouter.ai');
+        return $this->credentials->effectivePreset() === 'openrouter';
+    }
+
+    /**
+     * Model gambar fallback sesuai preset efektif provider (bukan hardcoded
+     * ke satu provider). Kosong bila provider tidak punya model gambar yang
+     * diketahui; pemanggil harus memilih model.
+     */
+    private function providerFallbackImageModel(): string
+    {
+        return AiProvider::imageModelFallbacks($this->credentials->effectivePreset())[0] ?? '';
     }
 
     /**
@@ -834,10 +944,23 @@ class OpenAiCompatibleClient
      */
     private function guessKind(string $id, array $model = []): string
     {
-        // Provider seperti OpenRouter melaporkan modalitas keluaran secara eksplisit.
-        $outputs = data_get($model, 'architecture.output_modalities');
+        // Provider melaporkan jenis model secara eksplisit (OpenRouter: architecture.output_modalities).
+        $outputs = data_get($model, 'architecture.output_modalities', data_get($model, 'output_modalities'));
 
         if (is_array($outputs) && in_array('image', $outputs, true)) {
+            return 'image';
+        }
+
+        // Beberapa provider mengirim kind/type eksplisit.
+        $reported = strtolower((string) (data_get($model, 'kind') ?? data_get($model, 'type') ?? ''));
+
+        if ($reported === 'image' || $reported === 'image-generation') {
+            return 'image';
+        }
+
+        $capabilities = data_get($model, 'capabilities');
+
+        if (is_array($capabilities) && in_array('image', array_map(fn ($capability): string => strtolower((string) $capability), $capabilities), true)) {
             return 'image';
         }
 

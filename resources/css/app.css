@@ -285,7 +285,15 @@
 
 /* Markdown artikel chat */
 .lumara-markdown {
-    @apply text-[15px] leading-7;
+    @apply text-[14px] leading-[1.75];
+}
+
+.lumara-markdown > :first-child {
+    @apply mt-0;
+}
+
+.lumara-markdown > :last-child {
+    @apply mb-0;
 }
 
 .lumara-markdown h1,
@@ -294,12 +302,40 @@
     @apply mt-5 mb-2 font-semibold tracking-tight text-foreground;
 }
 
+.lumara-markdown h1 {
+    @apply text-xl;
+}
+
 .lumara-markdown h2 {
     @apply text-lg;
 }
 
+.lumara-markdown h3 {
+    @apply text-base;
+}
+
 .lumara-markdown p {
     @apply my-2.5;
+}
+
+.lumara-markdown strong {
+    @apply font-semibold text-foreground;
+}
+
+.lumara-markdown em {
+    @apply italic;
+}
+
+.lumara-markdown del {
+    @apply text-muted-foreground line-through;
+}
+
+.lumara-markdown hr {
+    @apply my-4 border-border;
+}
+
+.lumara-markdown a {
+    @apply text-violet underline underline-offset-2;
 }
 
 .lumara-markdown ul,

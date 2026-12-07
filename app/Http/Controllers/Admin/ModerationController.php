@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\AiRequest;
 use App\Services\AdminAudit;
+use App\Services\RequestRisk;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -14,8 +15,16 @@ class ModerationController extends Controller
 {
     public function __construct(private readonly AdminAudit $audit) {}
 
-    public function index(): Response
+    public function index(RequestRisk $risk): Response
     {
+        $recentFailures = AiRequest::query()
+            ->where('status', '!=', 'success')
+            ->whereNotNull('user_id')
+            ->where('created_at', '>=', now()->subHour())
+            ->selectRaw('user_id, count(*) as failures')
+            ->groupBy('user_id')
+            ->pluck('failures', 'user_id');
+
         $flags = AiRequest::query()
             ->with('user:id,name')
             ->where('status', '!=', 'success')
@@ -23,25 +32,26 @@ class ModerationController extends Controller
             ->latest()
             ->limit(60)
             ->get()
-            ->map(fn (AiRequest $request, int $index): array => [
-                'id' => $request->id,
-                'user' => (string) data_get($request, 'user.name', 'Sistem'),
-                'reason' => $request->error ?: 'Permintaan gagal diproses provider',
-                'model' => $request->model_slug,
-                'created_at' => $request->created_at?->diffForHumans(),
-                'risk' => ['tinggi', 'sedang', 'rendah'][$index % 3],
-                'decision' => $request->moderation_status,
-                'note' => $request->moderation_reason,
-            ])
+            ->map(function (AiRequest $request) use ($risk, $recentFailures): array {
+                $classification = $risk->classify($request, (int) ($recentFailures[$request->user_id] ?? 0));
+
+                return [
+                    'id' => $request->id,
+                    'user' => (string) data_get($request, 'user.name', 'Sistem'),
+                    'reason' => $request->error ?: 'Permintaan gagal diproses provider',
+                    'model' => $request->model_slug,
+                    'created_at' => $request->created_at?->diffForHumans(),
+                    'risk' => $classification['level'],
+                    'risk_rule' => $classification['rule'],
+                    'risk_reason' => $classification['reason'],
+                    'decision' => $request->moderation_status,
+                    'note' => $request->moderation_reason,
+                ];
+            })
             ->all();
 
         return Inertia::render('admin/moderation', [
-            'policies' => [
-                ['title' => 'Konten sensitif', 'description' => 'Blokir prompt yang meminta konten kekerasan atau kebencian.', 'severity' => 'tinggi', 'enabled' => true],
-                ['title' => 'Data pribadi', 'description' => 'Deteksi NIK, nomor kartu, dan kredensial di dalam prompt.', 'severity' => 'tinggi', 'enabled' => true],
-                ['title' => 'Jailbreak', 'description' => 'Tandai upaya melewati instruksi sistem model.', 'severity' => 'sedang', 'enabled' => true],
-                ['title' => 'Spam & duplikasi', 'description' => 'Batasi prompt berulang dari akun yang sama.', 'severity' => 'rendah', 'enabled' => false],
-            ],
+            'policies' => RequestRisk::rules(),
             'flags' => $flags,
             'counts' => $this->counts(),
         ]);

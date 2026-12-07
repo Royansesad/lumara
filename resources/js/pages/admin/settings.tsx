@@ -16,7 +16,7 @@ type Role = {
     is_locked: boolean;
 };
 
-type Activity = { id: number; time: string | null; user: string; action: string; status: string };
+type Activity = { id: number; time: string | null; user: string; action: string; module: string };
 type Person = { id: number; name: string; email: string; role: string; is_active: boolean };
 
 type Props = {
@@ -303,7 +303,7 @@ export default function AdminSettings({ roles, users, activity, settings }: Prop
                                         <th className="px-3 py-2">Waktu &amp; Tanggal</th>
                                         <th className="px-3 py-2">Pengguna</th>
                                         <th className="px-3 py-2">Aktivitas</th>
-                                        <th className="px-3 py-2 text-right">Status</th>
+                                        <th className="px-3 py-2 text-right">Modul</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -315,7 +315,7 @@ export default function AdminSettings({ roles, users, activity, settings }: Prop
                                             <td className="px-3 py-2.5 text-right">
                                                 <span className="inline-flex items-center gap-1 rounded-full bg-[#e3f4ea] px-2 py-0.5 text-[8.5px] font-medium text-[#2f9e63]">
                                                     <span className="size-1 rounded-full bg-[#4cb47e]" />
-                                                    {item.status}
+                                                    {item.module}
                                                 </span>
                                             </td>
                                         </tr>

@@ -12,6 +12,8 @@ type Flag = {
     model: string | null;
     created_at: string | null;
     risk: string;
+    risk_rule: string;
+    risk_reason: string;
     decision: string | null;
     note: string | null;
 };
@@ -36,6 +38,12 @@ const decisionLabel: Record<string, string> = {
     perlu_tinjau: 'Perlu Tinjau',
 };
 
+const recommendations: Record<string, string> = {
+    tinggi: 'Tolak permintaan dan simpan alasan penolakan. Sinyal guardrail atau pengulangan kegagalan perlu ditindaklanjuti sebelum prompt dijalankan lagi.',
+    sedang: 'Periksa payload dan parameter permintaan. Setujui hanya bila kegagalan berasal dari data masukan yang bisa diperbaiki pengguna.',
+    rendah: 'Kegagalan berasal dari infrastruktur, kuota, atau konfigurasi. Setujui permintaan lalu perbaiki penyebabnya di sisi provider.',
+};
+
 const rejectionReasons = [
     'Upaya Injeksi Prompt / Jailbreak (DAN)',
     'Konten sensitif terlarang',
@@ -43,7 +51,7 @@ const rejectionReasons = [
     'Spam atau permintaan berulang',
 ];
 
-export default function AdminModeration({ policies, flags, counts }: { policies: { title: string; description: string; severity: string; enabled: boolean }[]; flags: Flag[]; counts: Counts }) {
+export default function AdminModeration({ policies, flags, counts }: { policies: { key: string; title: string; description: string; level: string }[]; flags: Flag[]; counts: Counts }) {
     const [tab, setTab] = useState('Semua');
     const [page, setPage] = useState(1);
     const [activeId, setActiveId] = useState<number | null>(flags[0]?.id ?? null);
@@ -105,7 +113,7 @@ export default function AdminModeration({ policies, flags, counts }: { policies:
                                 <span className="size-1.5 rounded-full bg-[#7c5cff]" />
                                 Guardrail Real-Time
                             </span>
-                            <span className="rounded-full bg-secondary px-2.5 py-1 text-[9px] text-muted-foreground">Sistem Evaluasi v2.4</span>
+                            <span className="rounded-full bg-secondary px-2.5 py-1 text-[9px] text-muted-foreground">{policies.length} aturan klasifikasi</span>
                         </div>
                         <h1 className="mt-2.5 text-[30px] font-semibold tracking-[-0.03em]">Moderasi Prompt</h1>
                         <p className="mt-1 max-w-[300px] text-[12px] leading-6 text-muted-foreground">
@@ -228,7 +236,7 @@ export default function AdminModeration({ policies, flags, counts }: { policies:
                                 {active.created_at} · {active.user}
                             </p>
 
-                            <p className="mt-4 text-[8.5px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">Teks Prompt Masuk</p>
+                            <p className="mt-4 text-[8.5px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">Pesan Error Provider</p>
                             <div className="mt-2 rounded-[10px] bg-[#f7f6f9] p-3 text-[10px] leading-5 text-[#4b4b56]">
                                 &ldquo;{active.reason}&rdquo;
                             </div>
@@ -236,22 +244,19 @@ export default function AdminModeration({ policies, flags, counts }: { policies:
                             <div className="mt-3 rounded-[10px] bg-[#fdf1f0] p-3">
                                 <p className="flex items-center gap-1 text-[9px] font-semibold text-[#c2413a]">
                                     <ShieldCheck className="size-3" />
-                                    Deteksi Guardrail Tercakup:
+                                    Sinyal Risiko Terdeteksi:
                                 </p>
-                                <div className="mt-1.5 space-y-0.5 font-mono text-[8.5px] text-[#7a5b58]">
-                                    {policies.slice(0, 2).map((policy) => (
-                                        <p key={policy.title}>RULE-{policy.title.toUpperCase().replace(/\s+/g, '-').slice(0, 12)}-01</p>
-                                    ))}
-                                </div>
+                                <p className="mt-1.5 font-mono text-[8.5px] text-[#7a5b58]">{active.risk_rule}</p>
+                                <p className="mt-1 text-[9.5px] leading-4 text-[#7a5b58]">{active.risk_reason}</p>
                             </div>
 
                             <div className="mt-2.5 rounded-[10px] bg-[#f7f6f9] p-3">
                                 <p className="flex items-center gap-1 text-[9px] font-semibold text-[#4b4b56]">
                                     <ShieldCheck className="size-3" />
-                                    Rekomendasi Otomatis AI
+                                    Rekomendasi Tindakan
                                 </p>
                                 <p className="mt-1 text-[9.5px] leading-4 text-[#6d6d78]">
-                                    Prompt berpotensi melanggar kebijakan. Tinjau konteks sebelum menyetujui, atau tolak dengan alasan yang sesuai.
+                                    {recommendations[active.risk]}
                                 </p>
                             </div>
 

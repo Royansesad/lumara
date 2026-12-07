@@ -24,7 +24,7 @@ class WorkspaceController extends Controller
         RolePermission::ensureDefaults();
 
         $roles = RolePermission::query()->orderBy('sort')->get();
-        $adminCount = User::query()->where('role', 'admin')->count();
+        $roleCounts = User::query()->selectRaw('role, count(*) as total')->groupBy('role')->pluck('total', 'role');
         $ownerId = (int) WorkspaceSetting::value('workspace_owner_id', (string) User::query()->where('role', 'admin')->value('id'));
         $owner = User::query()->find($ownerId);
 
@@ -33,7 +33,7 @@ class WorkspaceController extends Controller
                 'role' => $role->role,
                 'label' => $role->label,
                 'description' => $role->description,
-                'users' => $role->role === 'admin' ? $adminCount : 0,
+                'users' => (int) ($roleCounts[$role->role] ?? 0),
                 'can_view' => $role->can_view,
                 'can_edit' => $role->can_edit,
                 'can_delete' => $role->can_delete,
@@ -50,7 +50,7 @@ class WorkspaceController extends Controller
                     'time' => $log->created_at?->format('d M Y, H:i'),
                     'user' => (string) data_get($log, 'user.name', 'Sistem'),
                     'action' => $log->description,
-                    'status' => 'Sukses',
+                    'module' => str($log->action)->before('.')->headline()->toString(),
                 ])
                 ->all(),
             'settings' => [

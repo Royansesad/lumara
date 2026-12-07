@@ -7,6 +7,8 @@ use App\Models\RolePermission;
 use App\Models\SupportTicket;
 use App\Models\User;
 use App\Models\WorkspaceSetting;
+use App\Services\RequestRisk;
+use Inertia\Testing\AssertableInertia as Assert;
 
 beforeEach(function (): void {
     $this->admin = User::factory()->create(['role' => 'admin']);
@@ -77,6 +79,43 @@ it('persists moderation decisions', function (): void {
     expect($request->moderation_status)->toBe('ditolak')
         ->and($request->moderation_reason)->toBe('Konten sensitif terlarang')
         ->and($request->moderation_reviewed_by)->toBe($this->admin->id);
+});
+
+it('classifies moderation risk from provider errors and repeat failures', function (): void {
+    $risk = new RequestRisk;
+
+    $request = fn (string $error): AiRequest => AiRequest::query()->create([
+        'user_id' => $this->admin->id,
+        'model_slug' => 'assistant-v2.6',
+        'kind' => 'chat',
+        'status' => 'error',
+        'error' => $error,
+    ]);
+
+    expect($risk->classify($request('Konten sensitif terdeteksi'))['level'])->toBe(RequestRisk::HIGH)
+        ->and($risk->classify($request('Permintaan gagal (400): Tidak ada detail dari provider.'))['level'])->toBe(RequestRisk::MEDIUM)
+        ->and($risk->classify($request('Provider timeout setelah 30 detik.'))['level'])->toBe(RequestRisk::LOW)
+        ->and($risk->classify($request('Provider timeout setelah 30 detik.'), 4)['level'])->toBe(RequestRisk::HIGH);
+});
+
+it('labels each moderation flag with its derived risk', function (): void {
+    $flagged = AiRequest::query()->create([
+        'user_id' => $this->admin->id,
+        'model_slug' => 'assistant-v2.6',
+        'kind' => 'chat',
+        'status' => 'error',
+        'error' => 'Konten sensitif terdeteksi pada prompt.',
+    ]);
+
+    $this->actingAs($this->admin)
+        ->get('/admin/moderasi')
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('admin/moderation')
+            ->where('flags.0.id', $flagged->id)
+            ->where('flags.0.risk', 'tinggi')
+            ->where('flags.0.risk_rule', 'Guardrail konten')
+            ->has('policies', count(RequestRisk::rules())));
 });
 
 it('issues and revokes working api tokens', function (): void {

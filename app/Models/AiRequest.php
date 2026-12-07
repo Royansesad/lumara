@@ -23,7 +23,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 #[Fillable([
     'user_id', 'ai_provider_id', 'model_slug', 'preset', 'kind', 'tokens_in',
-    'tokens_out', 'cost', 'latency_ms', 'status', 'error',
+    'tokens_out', 'cost', 'latency_ms', 'status', 'error', 'moderation_status',
+    'moderation_reason', 'moderation_reviewed_at', 'moderation_reviewed_by',
 ])]
 class AiRequest extends Model
 {
@@ -34,6 +35,7 @@ class AiRequest extends Model
     {
         return [
             'cost' => 'float',
+            'moderation_reviewed_at' => 'datetime',
         ];
     }
 

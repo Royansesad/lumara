@@ -1,10 +1,12 @@
 import { Head, router } from '@inertiajs/react';
 import { Bot, Check, ChevronLeft, ChevronRight, Image as ImageIcon, Info, MoreVertical, Plus, RefreshCw, Sparkles, Terminal, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { formatNumber } from '@/lib/format';
 import { cn } from '@/lib/utils';
+
+type Health = { total: number; errors: number; error_rate: number; success_rate: number; latency_ms: number };
 
 type Model = {
     id: number;
@@ -21,6 +23,7 @@ type Model = {
     is_default: boolean;
     description: string | null;
     requests: number;
+    health: Health;
 };
 
 type AvailableModel = {
@@ -31,17 +34,21 @@ type AvailableModel = {
     installed: boolean;
 };
 
-const metrics = [
-    { label: 'Akurasi Inferensi', value: '94,8%' },
-    { label: 'Kepuasan Respon', value: '92,0%' },
-    { label: 'Latensi Rata-rata (<500ms)', value: '88,5%' },
-    { label: 'Keamanan & Guardrail', value: '91,4%' },
-];
+function versionLabel(version: string | null): string {
+    const base = (version ?? '2.6').replace(/^v/i, '');
+
+    return `v${/^\d+(\.\d+)?$/.test(base) ? `${base}.0` : base}`;
+}
+
+function perThousandCost(value: number): string {
+    return `Rp ${value.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`;
+}
 
 export default function AdminModels({ models }: { models: Model[] }) {
     const [items, setItems] = useState(models);
     const [activeId, setActiveId] = useState(models[0]?.id ?? null);
-    const active = items.find((item) => item.id === activeId) ?? items[0] ?? null;
+    const [page, setPage] = useState(1);
+    const [menuOpen, setMenuOpen] = useState(false);
     const [testing, setTesting] = useState(false);
     const [testResult, setTestResult] = useState<{ model: string; latency: number; reply: string } | null>(null);
     const [deployOpen, setDeployOpen] = useState(false);
@@ -49,6 +56,26 @@ export default function AdminModels({ models }: { models: Model[] }) {
     const [availableMessage, setAvailableMessage] = useState<string | null>(null);
     const [loadingAvailable, setLoadingAvailable] = useState(false);
     const [installing, setInstalling] = useState<string | null>(null);
+
+    useEffect(() => {
+        setItems(models);
+    }, [models]);
+
+    const perPage = 5;
+    const lastPage = Math.max(1, Math.ceil(items.length / perPage));
+    const safePage = Math.min(page, lastPage);
+    const visibleItems = items.slice((safePage - 1) * perPage, safePage * perPage);
+    const active = items.find((item) => item.id === activeId) ?? items[0] ?? null;
+    const siblings = active ? items.filter((item) => item.id !== active.id && item.family !== null && item.family === active.family) : [];
+
+    const metrics = active
+        ? [
+            { label: 'Tingkat Keberhasilan (24 jam)', value: `${active.health.success_rate}%`, percent: active.health.success_rate },
+            { label: 'Panggilan 24 Jam', value: formatNumber(active.health.total), percent: Math.min(100, active.health.total * 8) },
+            { label: 'Latensi Rata-rata', value: `${formatNumber(active.health.latency_ms)} ms`, percent: Math.max(0, 100 - Math.round(active.health.latency_ms / 50)) },
+            { label: 'Tingkat Galat', value: `${active.health.error_rate}%`, percent: active.health.error_rate },
+        ]
+        : [];
 
     const openDeploy = async () => {
         setDeployOpen(true);
@@ -110,14 +137,24 @@ export default function AdminModels({ models }: { models: Model[] }) {
         try {
             await api.patch(`/admin/model/${model.id}`, payload);
             setItems((current) =>
-                current.map((item) =>
-                    item.id === model.id ? ({ ...item, ...payload } as Model) : payload.is_default ? { ...item, is_default: false } : item,
-                ),
+                current.map((item) => {
+                    if (item.id === model.id) {
+                        return { ...item, ...payload } as Model;
+                    }
+
+                    return payload.is_default ? { ...item, is_default: false } : item;
+                }),
             );
+            setMenuOpen(false);
             toast.success('Model diperbarui.');
         } catch {
             toast.error('Gagal memperbarui model.');
         }
+    };
+
+    const chooseVersion = async (model: Model) => {
+        await patch(model, { is_default: true, is_active: true });
+        setActiveId(model.id);
     };
 
     return (
@@ -183,23 +220,18 @@ export default function AdminModels({ models }: { models: Model[] }) {
                                 </tr>
                             </thead>
                             <tbody>
-                                {items.map((model) => (
+                                {visibleItems.map((model) => (
                                     <tr
                                         key={model.id}
-                                        onClick={() => setActiveId(model.id)}
-                                        className={cn(
-                                            'cursor-pointer border-t border-border/70 transition',
-                                            active?.id === model.id ? 'bg-[#f7f6f9]' : 'hover:bg-secondary/40',
-                                        )}
+                                        onClick={() => {
+                                            setActiveId(model.id);
+                                            setMenuOpen(false);
+                                        }}
+                                        className={cn('cursor-pointer border-t border-border/70 transition', active?.id === model.id ? 'bg-[#f7f6f9]' : 'hover:bg-secondary/40')}
                                     >
                                         <td className="py-3">
                                             <div className="flex items-center gap-2.5">
-                                                <span
-                                                    className={cn(
-                                                        'grid size-8 shrink-0 place-items-center rounded-full',
-                                                        model.kind === 'image' ? 'bg-[#efe7fd] text-[#7c5cff]' : 'bg-[#14141a] text-white',
-                                                    )}
-                                                >
+                                                <span className={cn('grid size-8 shrink-0 place-items-center rounded-full', model.kind === 'image' ? 'bg-[#efe7fd] text-[#7c5cff]' : 'bg-[#14141a] text-white')}>
                                                     {model.kind === 'image' ? <ImageIcon className="size-3.5" /> : <Sparkles className="size-3.5" />}
                                                 </span>
                                                 <div className="leading-tight">
@@ -208,36 +240,52 @@ export default function AdminModels({ models }: { models: Model[] }) {
                                                 </div>
                                             </div>
                                         </td>
-                                        <td className="py-3 text-[10.5px] text-muted-foreground">v{model.version ?? '2.6'}.0</td>
+                                        <td className="py-3 text-[10.5px] text-muted-foreground">{versionLabel(model.version)}</td>
                                         <td className="py-3">
-                                            <span
-                                                className={cn(
-                                                    'rounded-full px-2.5 py-1 text-[9.5px] font-medium',
-                                                    model.is_active ? 'bg-[#e3f4ea] text-[#2f9e63]' : 'bg-[#f1f0f4] text-[#6d6d78]',
-                                                )}
-                                            >
+                                            <span className={cn('rounded-full px-2.5 py-1 text-[9.5px] font-medium', model.is_active ? 'bg-[#e3f4ea] text-[#2f9e63]' : 'bg-[#f1f0f4] text-[#6d6d78]')}>
                                                 {model.is_active ? 'Aktif' : 'Nonaktif'}
                                             </span>
                                         </td>
-                                        <td className="py-3 text-right text-[10.5px] font-medium">{formatNumber(model.input_cost_per_1k)},0</td>
+                                        <td className="py-3 text-right text-[10.5px] font-medium">{perThousandCost(model.input_cost_per_1k)}</td>
                                     </tr>
                                 ))}
+                                {visibleItems.length === 0 && (
+                                    <tr>
+                                        <td colSpan={4} className="py-8 text-center text-[11px] text-muted-foreground">
+                                            Belum ada model terpasang. Gunakan Deploy model untuk menambahkan.
+                                        </td>
+                                    </tr>
+                                )}
                             </tbody>
                         </table>
 
                         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-3 text-[10px] text-muted-foreground">
                             <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-foreground">
-                                Lihat {items.length} model lainnya
+                                Menampilkan {items.length === 0 ? 0 : (safePage - 1) * perPage + 1}–{Math.min(safePage * perPage, items.length)} dari {items.length} model
                                 <RefreshCw className="size-3" />
                             </span>
                             <div className="flex items-center gap-1">
-                                <span className="grid size-6 place-items-center rounded-full hover:bg-secondary">
+                                <button
+                                    type="button"
+                                    onClick={() => setPage((value) => Math.max(1, value - 1))}
+                                    disabled={safePage <= 1}
+                                    className="grid size-6 place-items-center rounded-full hover:bg-secondary disabled:opacity-40"
+                                    aria-label="Halaman sebelumnya"
+                                >
                                     <ChevronLeft className="size-3.5" />
+                                </button>
+                                <span>
+                                    Halaman {safePage} dari {lastPage}
                                 </span>
-                                <span>Halaman 1 dari 3</span>
-                                <span className="grid size-6 place-items-center rounded-full hover:bg-secondary">
+                                <button
+                                    type="button"
+                                    onClick={() => setPage((value) => Math.min(lastPage, value + 1))}
+                                    disabled={safePage >= lastPage}
+                                    className="grid size-6 place-items-center rounded-full hover:bg-secondary disabled:opacity-40"
+                                    aria-label="Halaman berikutnya"
+                                >
                                     <ChevronRight className="size-3.5" />
-                                </span>
+                                </button>
                             </div>
                         </div>
                     </div>
@@ -251,11 +299,36 @@ export default function AdminModels({ models }: { models: Model[] }) {
                                 <div className="min-w-0 flex-1">
                                     <p className="text-[15px] font-semibold tracking-[-0.02em]">{active.label}</p>
                                     <span className="mt-1 inline-flex rounded-full bg-[#efe7fd] px-2 py-0.5 text-[9px] font-medium text-[#5b3fc9]">
-                                        {active.is_default ? 'Model Utama' : 'Model Cadangan'}
+                                        {active.is_default ? 'Model Utama' : active.is_active ? 'Aktif' : 'Nonaktif'}
                                     </span>
                                     <p className="mt-1.5 text-[10.5px] text-muted-foreground">{active.description ?? `${active.family ?? 'Omni'} · ${active.kind}`}</p>
                                 </div>
-                                <MoreVertical className="size-4 text-muted-foreground" />
+                                <div className="relative">
+                                    <button type="button" onClick={() => setMenuOpen((value) => !value)} aria-label="Aksi model">
+                                        <MoreVertical className="size-4 text-muted-foreground" />
+                                    </button>
+                                    {menuOpen && (
+                                        <div className="absolute right-0 top-6 z-20 w-44 rounded-[12px] border border-border bg-card p-1.5 shadow-xl">
+                                            <button
+                                                type="button"
+                                                onClick={() => void patch(active, { is_default: true, is_active: true })}
+                                                className="w-full rounded-lg px-2.5 py-1.5 text-left text-[10.5px] hover:bg-secondary"
+                                            >
+                                                Jadikan model utama
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => void patch(active, { is_active: !active.is_active })}
+                                                className="w-full rounded-lg px-2.5 py-1.5 text-left text-[10.5px] hover:bg-secondary"
+                                            >
+                                                {active.is_active ? 'Nonaktifkan model' : 'Aktifkan model'}
+                                            </button>
+                                            <button type="button" onClick={() => void testModel()} className="w-full rounded-lg px-2.5 py-1.5 text-left text-[10.5px] hover:bg-secondary">
+                                                Uji koneksi model
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
                             </div>
 
                             {testResult && (
@@ -273,8 +346,8 @@ export default function AdminModels({ models }: { models: Model[] }) {
                             <div className="mt-5 flex items-center justify-between">
                                 <p className="text-[9px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">Metrik Performa 24 Jam</p>
                                 <span className="flex items-center gap-1 text-[9.5px] font-medium text-[#2f9e63]">
-                                    <span className="size-1.5 rounded-full bg-[#4cb47e]" />
-                                    Optimal
+                                    <span className={cn('size-1.5 rounded-full', active.health.total > 0 ? 'bg-[#4cb47e]' : 'bg-[#d8d6e0]')} />
+                                    {active.health.total > 0 ? 'Terpantau' : 'Belum ada trafik'}
                                 </span>
                             </div>
 
@@ -286,7 +359,7 @@ export default function AdminModels({ models }: { models: Model[] }) {
                                             <span className="font-medium">{metric.value}</span>
                                         </div>
                                         <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-secondary">
-                                            <div className="h-full rounded-full bg-[#5b3fc9]" style={{ width: metric.value.replace(',', '.') }} />
+                                            <div className="h-full rounded-full bg-[#5b3fc9]" style={{ width: `${Math.min(100, Math.max(0, metric.percent))}%` }} />
                                         </div>
                                     </div>
                                 ))}
@@ -296,31 +369,32 @@ export default function AdminModels({ models }: { models: Model[] }) {
 
                             <div className="mt-2 rounded-[12px] bg-[#f6f4fb] p-3">
                                 <div className="flex items-center gap-2">
-                                    <p className="text-[11px] font-semibold">v{active.version ?? '2.6'}.0-rc3</p>
-                                    <span className="rounded bg-[#dff3e6] px-1.5 py-0.5 text-[8.5px] font-semibold text-[#2f9e63]">AKTIF SEKARANG</span>
+                                    <p className="text-[11px] font-semibold">{versionLabel(active.version)}</p>
+                                    <span className="rounded bg-[#dff3e6] px-1.5 py-0.5 text-[8.5px] font-semibold text-[#2f9e63]">{active.is_default ? 'AKTIF SEKARANG' : 'TERPASANG'}</span>
                                     <span className="ml-auto grid size-4 place-items-center rounded-full border border-[#4cb47e]">
                                         <span className="size-1.5 rounded-full bg-[#4cb47e]" />
                                     </span>
                                 </div>
-                                <p className="mt-1 text-[9.5px] text-muted-foreground">Rilis 14 Jan 2026</p>
+                                <p className="mt-1 text-[9.5px] text-muted-foreground">
+                                    {active.requests} panggilan tercatat · {active.health.total} dalam 24 jam
+                                </p>
                             </div>
 
-                            <div className="mt-2 flex items-center gap-2 px-2 py-2">
-                                <p className="text-[11px] font-medium">v2.5.4</p>
-                                <p className="text-[9.5px] text-muted-foreground">Stabil sebelumnya · Rollback siap</p>
-                                <button
-                                    type="button"
-                                    onClick={() => toast.info('Rollback versi memerlukan konfirmasi operator.')}
-                                    className="ml-auto text-[10px] font-medium text-[#5b3fc9]"
-                                >
-                                    Pilih
-                                </button>
-                            </div>
+                            {siblings.map((sibling) => (
+                                <div key={sibling.id} className="mt-2 flex items-center gap-2 px-2 py-2">
+                                    <p className="text-[11px] font-medium">{versionLabel(sibling.version)}</p>
+                                    <p className="truncate text-[9.5px] text-muted-foreground">{sibling.label} · {sibling.is_active ? 'siap' : 'nonaktif'}</p>
+                                    <button type="button" onClick={() => void chooseVersion(sibling)} className="ml-auto text-[10px] font-medium text-[#5b3fc9]">
+                                        Pilih
+                                    </button>
+                                </div>
+                            ))}
+                            {siblings.length === 0 && <p className="mt-2 px-2 text-[9.5px] text-muted-foreground">Belum ada versi lain dari keluarga model ini.</p>}
 
                             <div className="mt-4 flex gap-2.5 rounded-[12px] bg-[#f6f4fb] p-3">
                                 <Info className="mt-0.5 size-3.5 shrink-0 text-[#5b3fc9]" />
                                 <p className="text-[9.5px] leading-4 text-[#4b4b56]">
-                                    Permintaan aktif akan dialihkan ke versi baru dalam 5 menit. Anda bisa kembali kapan saja tanpa downtime.
+                                    Permintaan aktif akan dialihkan ke model utama dalam 5 menit. Anda bisa kembali kapan saja tanpa downtime.
                                 </p>
                             </div>
 
@@ -330,7 +404,7 @@ export default function AdminModels({ models }: { models: Model[] }) {
                                 className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-ink py-2.5 text-[11.5px] font-medium text-white dark:bg-white dark:text-ink"
                             >
                                 <Bot className="size-3.5" />
-                                Ganti versi
+                                Jadikan model utama
                             </button>
                         </div>
                     )}
@@ -353,9 +427,7 @@ export default function AdminModels({ models }: { models: Model[] }) {
                         <div className="max-h-[60vh] overflow-y-auto p-3">
                             {loadingAvailable && <p className="px-1 py-6 text-center text-[11px] text-muted-foreground">Memuat model provider...</p>}
 
-                            {!loadingAvailable && availableMessage && (
-                                <p className="rounded-xl bg-secondary/60 px-3 py-2.5 text-[11px] text-muted-foreground">{availableMessage}</p>
-                            )}
+                            {!loadingAvailable && availableMessage && <p className="rounded-xl bg-secondary/60 px-3 py-2.5 text-[11px] text-muted-foreground">{availableMessage}</p>}
 
                             {!loadingAvailable &&
                                 available.map((model) => (

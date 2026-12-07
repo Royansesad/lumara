@@ -1,42 +1,60 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import { ArrowUpRight, Clock, Cpu, FileText, Image as ImageIcon, MoreVertical } from 'lucide-react';
+import { useState } from 'react';
 import { formatNumber } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 type Props = {
-    metrics: { requests: number; tokens: number; cost: number; users: number; active_models: number; compute_hours: number };
+    metrics: { requests: number; tokens: number; cost: number; users: number; active_models: number; compute_hours: number; success_rate: number };
     distribution: { model: string; total: number; percent: number }[];
     trend: { date: string; tokens: number }[];
     modelHealth: { model: string; total: number; errors: number; error_rate: number; latency_ms: number }[];
     readiness: { label: string; ready: boolean; detail: string }[];
     alerts: { tone: 'danger' | 'warning'; title: string; detail: string }[];
-    recent: { id: number; user: string; model: string | null; kind: string; tokens: number; cost: number; created_at: string | null }[];
+    recent: { id: number; user: string; model: string | null; kind: string; tokens: number; tokens_in: number; tokens_out: number; cost: number; created_at: string | null }[];
 };
 
 const statTones = [
-    { bg: 'bg-[#fdeede]', label: 'Model AI Aktif', note: 'Model terpasang & sehat.' },
-    { bg: 'bg-[#e3ecfb]', label: 'Total Permintaan', note: 'Total panggilan API bulan ini.' },
-    { bg: 'bg-[#e0f4ea]', label: 'Efisiensi Cache', note: 'Hemat biaya hingga Rp 9,6 jt.' },
+    { bg: 'bg-[#fdeede]', label: 'Model AI Aktif', note: 'Model terpasang & sehat.', href: '/admin/model' },
+    { bg: 'bg-[#e3ecfb]', label: 'Total Permintaan', note: 'Total panggilan API bulan ini.', href: '/admin/permintaan' },
+    { bg: 'bg-[#e0f4ea]', label: 'Tingkat Keberhasilan', note: 'Permintaan sukses dari seluruh provider.', href: '/admin/permintaan?status=success' },
 ];
 
 export default function AdminDashboard({ metrics, distribution, modelHealth, readiness, alerts, recent }: Props) {
     const page = usePage<{ auth: { user: { name: string } }; workspace: { percent: number; tokens_used: number; token_limit: number; plan: { name: string } } | null }>();
     const firstName = page.props.auth.user.name.split(' ')[0];
     const workspace = page.props.workspace;
-    const percent = workspace?.percent || 68;
+    const percent = workspace?.percent ?? 0;
     const requestTotal = metrics.requests >= 1_000_000 ? `${(metrics.requests / 1_000_000).toFixed(2).replace('.', ',')} jt` : formatNumber(metrics.requests);
     const tokensUsed = workspace?.tokens_used ?? 0;
     const tokenLimit = workspace?.token_limit ?? 0;
+    const maxRecentTokens = Math.max(1, ...recent.map((row) => row.tokens));
 
     const stats = [
         { ...statTones[0], value: formatNumber(metrics.active_models) },
         { ...statTones[1], value: formatNumber(metrics.requests) },
-        { ...statTones[2], value: '93%' },
+        { ...statTones[2], value: `${metrics.success_rate}%` },
     ];
 
     const totalDistribution = distribution.reduce((sum, row) => sum + row.percent, 0) || 1;
     const barTones = ['bg-[#7c5cff]', 'bg-[#e878b0]', 'bg-[#4cd6a0]', 'bg-[#14141a]'];
     const requestTabs = ['Semua', 'Chat', 'Visi', 'API'];
+    const [requestTab, setRequestTab] = useState('Semua');
+    const filteredRecent = recent.filter((row) => {
+        if (requestTab === 'Semua') {
+            return true;
+        }
+
+        if (requestTab === 'Chat') {
+            return row.kind === 'chat';
+        }
+
+        if (requestTab === 'Visi') {
+            return row.kind === 'image' || row.kind === 'sketch-to-image';
+        }
+
+        return !['chat', 'image', 'sketch-to-image'].includes(row.kind);
+    });
 
     return (
         <>
@@ -69,7 +87,7 @@ export default function AdminDashboard({ metrics, distribution, modelHealth, rea
 
                         <div className="grid gap-3 sm:grid-cols-3">
                             {stats.map((stat) => (
-                                <div key={stat.label} className={cn('relative rounded-[16px] p-4', stat.bg)}>
+                                <Link key={stat.label} href={stat.href} className={cn('relative rounded-[16px] p-4 transition hover:-translate-y-0.5', stat.bg)}>
                                     <p className="max-w-[118px] text-[13px] font-semibold leading-tight">{stat.label}</p>
                                     <p className="mt-1 max-w-[126px] text-[10px] leading-4 text-[#5c5c69]">{stat.note}</p>
                                     <div className="mt-5 flex items-end justify-between">
@@ -78,11 +96,11 @@ export default function AdminDashboard({ metrics, distribution, modelHealth, rea
                                             <ArrowUpRight className="size-4" />
                                         </span>
                                     </div>
-                                </div>
+                                </Link>
                             ))}
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-4 rounded-[16px] bg-[#ded4fb] px-5 py-4">
+                        <Link href="/admin/penagihan" className="flex flex-wrap items-center gap-4 rounded-[16px] bg-[#ded4fb] px-5 py-4 transition hover:bg-[#d6caf9]">
                             <span className="rounded-full bg-white/70 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] text-[#4b2fb5]">Pro</span>
                             <div className="min-w-0 flex-1">
                                 <p className="text-[11px] text-[#4b2fb5]">Optimalkan dengan Lumara</p>
@@ -96,7 +114,7 @@ export default function AdminDashboard({ metrics, distribution, modelHealth, rea
                             <span className="grid size-9 place-items-center rounded-full bg-ink text-white dark:bg-white dark:text-ink">
                                 <ArrowUpRight className="size-4" />
                             </span>
-                        </div>
+                        </Link>
 
                         <div className="rounded-[16px] border border-border bg-card p-5">
                             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -108,30 +126,36 @@ export default function AdminDashboard({ metrics, distribution, modelHealth, rea
                                     <p className="mt-1 max-w-[220px] text-[10px] leading-4 text-muted-foreground">Pantau ringkasan log permintaan terakhir sistem</p>
                                 </div>
                                 <div className="flex items-center gap-1 rounded-full bg-secondary/70 p-1">
-                                    {requestTabs.map((tab, index) => (
-                                        <span
+                                    {requestTabs.map((tab) => (
+                                        <button
                                             key={tab}
+                                            type="button"
+                                            onClick={() => setRequestTab(tab)}
                                             className={cn(
                                                 'rounded-full px-2.5 py-1 text-[9.5px]',
-                                                index === 0 ? 'bg-card font-medium shadow-sm' : 'text-muted-foreground',
+                                                requestTab === tab ? 'bg-card font-medium shadow-sm' : 'text-muted-foreground',
                                             )}
                                         >
                                             {tab}
-                                        </span>
+                                        </button>
                                     ))}
                                 </div>
                             </div>
 
                             <div className="mt-4 divide-y divide-border/70">
-                                {recent.slice(0, 4).map((row, index) => (
-                                    <div key={row.id} className="flex flex-wrap items-center gap-3 py-3">
+                                {filteredRecent.slice(0, 4).map((row, index) => (
+                                    <Link
+                                        key={row.id}
+                                        href={`/admin/permintaan${row.model ? `?q=${encodeURIComponent(row.model)}` : ''}`}
+                                        className="flex flex-wrap items-center gap-3 py-3 transition hover:bg-secondary/30"
+                                    >
                                         <span
                                             className={cn(
                                                 'grid size-8 shrink-0 place-items-center rounded-[10px]',
                                                 index % 3 === 0 ? 'bg-[#dff3ea] text-[#2f9e63]' : index % 3 === 1 ? 'bg-[#e6e9fd] text-[#5b6bd8]' : 'bg-[#efe7fd] text-[#7c5cff]',
                                             )}
                                         >
-                                            {index % 3 === 0 ? <ImageIcon className="size-3.5" /> : index % 3 === 1 ? <FileText className="size-3.5" /> : <Cpu className="size-3.5" />}
+                                            {row.kind === 'image' ? <ImageIcon className="size-3.5" /> : row.kind === 'chat' ? <Cpu className="size-3.5" /> : <FileText className="size-3.5" />}
                                         </span>
                                         <div className="min-w-0 flex-1">
                                             <p className="truncate text-[11px] font-semibold">{(row.model ?? row.kind).toUpperCase()}</p>
@@ -142,23 +166,32 @@ export default function AdminDashboard({ metrics, distribution, modelHealth, rea
                                         <span className="relative grid size-6 place-items-center">
                                             <svg viewBox="0 0 24 24" className="size-6 -rotate-90">
                                                 <circle cx="12" cy="12" r="9" fill="none" stroke="#ececf1" strokeWidth="2.5" />
-                                                <circle cx="12" cy="12" r="9" fill="none" stroke="#7c5cff" strokeWidth="2.5" strokeDasharray="28 56" strokeLinecap="round" />
+                                                <circle
+                                                    cx="12"
+                                                    cy="12"
+                                                    r="9"
+                                                    fill="none"
+                                                    stroke="#7c5cff"
+                                                    strokeWidth="2.5"
+                                                    strokeDasharray={`${Math.max(2, (row.tokens / maxRecentTokens) * 56)} 56`}
+                                                    strokeLinecap="round"
+                                                />
                                             </svg>
-                                            <span className="absolute text-[6.5px] font-medium text-muted-foreground">50%</span>
+                                            <span className="absolute text-[6.5px] font-medium text-muted-foreground">{Math.round((row.tokens / maxRecentTokens) * 100)}%</span>
                                         </span>
                                         <div className="flex items-center gap-3 text-right">
                                             <div>
-                                                <p className="text-[13px] font-semibold leading-none">{formatNumber(row.tokens)}</p>
-                                                <p className="mt-0.5 text-[8px] uppercase tracking-wide text-muted-foreground">token</p>
+                                                <p className="text-[13px] font-semibold leading-none">{formatNumber(row.tokens_in)}</p>
+                                                <p className="mt-0.5 text-[8px] uppercase tracking-wide text-muted-foreground">masuk</p>
                                             </div>
                                             <div>
-                                                <p className="text-[13px] font-semibold leading-none">{formatNumber(Math.round(row.tokens / 2))}</p>
-                                                <p className="mt-0.5 text-[8px] uppercase tracking-wide text-muted-foreground">token</p>
+                                                <p className="text-[13px] font-semibold leading-none">{formatNumber(row.tokens_out)}</p>
+                                                <p className="mt-0.5 text-[8px] uppercase tracking-wide text-muted-foreground">keluar</p>
                                             </div>
                                         </div>
-                                    </div>
+                                    </Link>
                                 ))}
-                                {recent.length === 0 && <p className="py-6 text-center text-[11px] text-muted-foreground">Belum ada permintaan tercatat.</p>}
+                                {filteredRecent.length === 0 && <p className="py-6 text-center text-[11px] text-muted-foreground">Belum ada permintaan pada kategori ini.</p>}
                             </div>
                         </div>
                     </div>
@@ -184,7 +217,9 @@ export default function AdminDashboard({ metrics, distribution, modelHealth, rea
                                     <h2 className="text-[14px] font-semibold tracking-[-0.02em]">Penggunaan kuota</h2>
                                     <p className="mt-0.5 text-[10px] text-muted-foreground">Paket saat ini: {workspace?.plan.name ?? 'Enterprise'}</p>
                                 </div>
-                                <MoreVertical className="size-4 text-muted-foreground" />
+                                <Link href="/admin/penagihan" aria-label="Buka penagihan">
+                                    <MoreVertical className="size-4 text-muted-foreground" />
+                                </Link>
                             </div>
 
                             <QuotaGauge percent={percent} />
@@ -209,7 +244,9 @@ export default function AdminDashboard({ metrics, distribution, modelHealth, rea
                                     <h2 className="text-[14px] font-semibold tracking-[-0.02em]">Distribusi model populer</h2>
                                     <p className="mt-0.5 text-[10px] text-muted-foreground">Berdasarkan volume permintaan</p>
                                 </div>
-                                <MoreVertical className="size-4 text-muted-foreground" />
+                                <Link href="/admin/permintaan" aria-label="Buka daftar permintaan">
+                                    <MoreVertical className="size-4 text-muted-foreground" />
+                                </Link>
                             </div>
 
                             <div className="mt-4 flex h-2 gap-1 overflow-hidden rounded-full">
@@ -237,7 +274,9 @@ export default function AdminDashboard({ metrics, distribution, modelHealth, rea
                                     <h2 className="text-[14px] font-semibold tracking-[-0.02em]">Kesehatan model & sistem</h2>
                                     <p className="mt-0.5 text-[10px] text-muted-foreground">7 hari terakhir · galat, latensi, dan kesiapan layanan</p>
                                 </div>
-                                <MoreVertical className="size-4 text-muted-foreground" />
+                                <Link href="/admin/model" aria-label="Buka model AI">
+                                    <MoreVertical className="size-4 text-muted-foreground" />
+                                </Link>
                             </div>
 
                             <div className="mt-3 space-y-2">

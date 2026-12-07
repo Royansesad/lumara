@@ -7,6 +7,7 @@ use App\Models\AiModel;
 use App\Models\AiProvider;
 use App\Models\AiRequest;
 use App\Models\User;
+use App\Services\AdminAudit;
 use App\Services\Ai\AiException;
 use App\Services\Ai\AiManager;
 use App\Services\Ai\Dto\ModelInfo;
@@ -20,10 +21,12 @@ use Inertia\Response;
 
 class OverviewController extends Controller
 {
+    public function __construct(private readonly AdminAudit $audit) {}
+
     public function dashboard(QueueHealth $queue): Response
     {
         $totals = AiRequest::query()
-            ->selectRaw('count(*) as requests, coalesce(sum(tokens_in + tokens_out), 0) as tokens, coalesce(sum(cost), 0) as cost')
+            ->selectRaw('count(*) as requests, sum(case when status = \'success\' then 1 else 0 end) as successful, coalesce(sum(tokens_in + tokens_out), 0) as tokens, coalesce(sum(cost), 0) as cost, coalesce(sum(latency_ms), 0) as latency')
             ->first();
 
         $distribution = AiRequest::query()
@@ -109,7 +112,10 @@ class OverviewController extends Controller
                 'cost' => (float) ($totals->cost ?? 0),
                 'users' => User::query()->count(),
                 'active_models' => AiModel::query()->where('is_active', true)->count(),
-                'compute_hours' => 160,
+                'compute_hours' => round((int) ($totals->latency ?? 0) / 3_600_000, 1),
+                'success_rate' => (int) ($totals->requests ?? 0) > 0
+                    ? (int) round((int) $totals->successful / (int) $totals->requests * 100)
+                    : 0,
             ],
             'distribution' => $distribution->map(function (AiRequest $row) use ($distributionTotal): array {
                 $total = (int) $row->getAttribute('total');
@@ -124,12 +130,14 @@ class OverviewController extends Controller
             'modelHealth' => $modelHealth,
             'readiness' => $readiness,
             'alerts' => $alerts,
-            'recent' => AiRequest::query()->with('user:id,name')->latest()->limit(5)->get()->map(fn (AiRequest $request): array => [
+            'recent' => AiRequest::query()->with('user:id,name')->latest()->limit(20)->get()->map(fn (AiRequest $request): array => [
                 'id' => $request->id,
                 'user' => (string) data_get($request, 'user.name', 'Sistem'),
                 'model' => $request->model_slug,
                 'kind' => $request->kind,
                 'tokens' => $request->tokens_in + $request->tokens_out,
+                'tokens_in' => $request->tokens_in,
+                'tokens_out' => $request->tokens_out,
                 'cost' => (float) $request->cost,
                 'created_at' => $request->created_at?->diffForHumans(),
             ])->all(),
@@ -154,6 +162,7 @@ class OverviewController extends Controller
                 'is_default' => $model->is_default,
                 'description' => $model->description,
                 'requests' => AiRequest::query()->where('model_slug', $model->slug)->count(),
+                'health' => $this->modelHealth($model),
             ])->all(),
         ]);
     }
@@ -172,6 +181,8 @@ class OverviewController extends Controller
         if ($model->is_default) {
             AiModel::query()->whereKeyNot($model->id)->update(['is_default' => false]);
         }
+
+        $this->audit->record($request->user(), 'model.diperbarui', "Memperbarui konfigurasi model {$model->label}.", $model);
 
         return response()->json(['ok' => true]);
     }
@@ -254,15 +265,41 @@ class OverviewController extends Controller
         ]);
     }
 
+    /**
+     * @return array{total: int, errors: int, error_rate: int, success_rate: int, latency_ms: int}
+     */
+    private function modelHealth(AiModel $model): array
+    {
+        $row = AiRequest::query()
+            ->where('model_slug', $model->slug)
+            ->where('created_at', '>=', now()->subDay())
+            ->selectRaw("count(*) as total, sum(case when status in ('error', 'failed') then 1 else 0 end) as errors, avg(latency_ms) as latency")
+            ->first();
+
+        $total = (int) ($row->total ?? 0);
+        $errors = (int) ($row->errors ?? 0);
+
+        return [
+            'total' => $total,
+            'errors' => $errors,
+            'error_rate' => $total > 0 ? (int) round($errors / $total * 100) : 0,
+            'success_rate' => $total > 0 ? (int) round(($total - $errors) / $total * 100) : 100,
+            'latency_ms' => (int) round((float) ($row->latency ?? 0)),
+        ];
+    }
+
     public function requests(Request $request): Response
     {
-        $filters = $request->only(['status', 'kind', 'q']);
+        $filters = $request->only(['status', 'kind', 'q', 'range']);
+        $days = in_array((int) ($filters['range'] ?? 30), [7, 30, 90], true) ? (int) ($filters['range'] ?? 30) : 30;
+        $filters['range'] = $days;
 
         $requests = AiRequest::query()
             ->with('user:id,name')
+            ->where('created_at', '>=', now()->subDays($days))
             ->when($filters['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
             ->when($filters['kind'] ?? null, fn ($query, $kind) => $query->where('kind', $kind))
-            ->when($filters['q'] ?? null, fn ($query, $term) => $query->where('model_slug', 'like', "%{$term}%"))
+            ->when($filters['q'] ?? null, fn ($query, $term) => $query->where(fn ($inner) => $inner->where('model_slug', 'like', "%{$term}%")->orWhereHas('user', fn ($user) => $user->where('name', 'like', "%{$term}%"))))
             ->latest()
             ->paginate(15)
             ->withQueryString()
@@ -281,7 +318,7 @@ class OverviewController extends Controller
                 'created_at' => $row->created_at?->format('d M Y H:i'),
             ]);
 
-        $trend = collect(range(29, 0))->map(function (int $daysAgo): array {
+        $trend = collect(range($days - 1, 0))->map(function (int $daysAgo): array {
             $day = Carbon::today()->subDays($daysAgo);
 
             return [

@@ -20,12 +20,21 @@ import type { WorkspaceSummary } from '@/types/lumara';
 
 type Item = { label: string; href: string; icon: LucideIcon; badge?: string };
 
+function formatTokenVolume(value: number): string {
+    if (value >= 1_000_000) {
+        return `${(value / 1_000_000).toFixed(1).replace('.0', '').replace('.', ',')}jt`;
+    }
+
+    return `${Math.round(value / 1000)}rb`;
+}
+
 const groups: { label: string; items: Item[] }[] = [
     {
         label: 'Lumara',
         items: [
             { label: 'Dashboard', href: '/admin', icon: Gauge },
             { label: 'Model AI', href: '/admin/model', icon: Bot },
+            { label: 'Otomasi', href: '/admin/otomasi', icon: Workflow },
             { label: 'Permintaan & Biaya', href: '/admin/permintaan', icon: Activity },
             { label: 'Pengguna & Paket', href: '/admin/pengguna', icon: Users },
             { label: 'Penagihan', href: '/admin/penagihan', icon: CreditCard },
@@ -35,7 +44,6 @@ const groups: { label: string; items: Item[] }[] = [
         label: 'Produk & Alat',
         items: [
             { label: 'Moderasi Prompt', href: '/admin/moderasi', icon: ShieldCheck },
-            { label: 'Otomasi', href: '/admin/otomasi', icon: Workflow },
             { label: 'API Developer', href: '/admin/api-developer', icon: Plug },
         ],
     },
@@ -87,7 +95,7 @@ export function AdminSidebar({ onNavigate }: { onNavigate?: () => void }) {
                                     onClick={onNavigate}
                                     className={cn(
                                         'flex items-center gap-2 rounded-lg px-2 py-1.5 text-[11px] transition',
-                                        isActive(item.href) ? 'bg-card font-medium text-foreground shadow-[0_4px_14px_-10px_rgba(17,17,19,0.5)] ring-1 ring-border' : 'text-foreground/65 hover:bg-card/70 hover:text-foreground',
+                                        isActive(item.href) ? 'bg-[#ece9f8] font-medium text-foreground dark:bg-white/10' : 'text-foreground/65 hover:bg-card/70 hover:text-foreground',
                                     )}
                                 >
                                     <item.icon className="size-3.5" />
@@ -105,7 +113,7 @@ export function AdminSidebar({ onNavigate }: { onNavigate?: () => void }) {
                     onClick={onNavigate}
                     className={cn(
                         'flex items-center gap-2 rounded-lg px-2 py-1.5 text-[11px] transition',
-                        isActive('/admin/pengaturan') ? 'bg-card font-medium ring-1 ring-border' : 'text-foreground/65 hover:text-foreground',
+                        isActive('/admin/pengaturan') ? 'bg-[#ece9f8] font-medium dark:bg-white/10' : 'text-foreground/65 hover:text-foreground',
                     )}
                 >
                     <Settings2 className="size-3.5" />
@@ -121,13 +129,9 @@ export function AdminSidebar({ onNavigate }: { onNavigate?: () => void }) {
                         <div className="h-full rounded-full bg-violet" style={{ width: `${Math.min(100, percent)}%` }} />
                     </div>
                     <p className="mt-1.5 text-[8px] leading-3 text-muted-foreground">
-                        {workspace ? `${Math.round(workspace.tokens_used / 1000)}rb / ${Math.round(workspace.token_limit / 1000)}rb token` : '816rb / 1.2jt token'}
+                        {workspace ? `${formatTokenVolume(workspace.tokens_used)} / ${formatTokenVolume(workspace.token_limit)} token` : '816rb / 1.2jt token'}
                     </p>
                 </div>
-
-                <Link href="/dashboard" onClick={onNavigate} className="flex items-center justify-center rounded-lg border border-border bg-card py-1.5 text-[9.5px] text-muted-foreground transition hover:text-foreground">
-                    Kembali ke workspace
-                </Link>
             </div>
         </aside>
     );

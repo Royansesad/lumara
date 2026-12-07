@@ -1,6 +1,7 @@
 import { Head, router } from '@inertiajs/react';
-import { ChevronLeft, ChevronRight, Download, RefreshCw, Save, Search } from 'lucide-react';
-import { useState } from 'react';
+import { ChevronLeft, ChevronRight, Download, RefreshCw, Save, Search, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import { formatNumber, rupiah } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
@@ -34,6 +35,25 @@ const statusTone: Record<string, string> = {
     pending: 'bg-[#fdf1dc] text-[#b07818]',
 };
 
+const statusLabel: Record<string, string> = {
+    success: 'Sukses',
+    failed: 'Gagal',
+    pending: 'Menunggu',
+    error: 'Gagal',
+};
+
+const statusKey: Record<string, string> = {
+    success: 'success',
+    failed: 'failed',
+    pending: 'pending',
+    error: 'failed',
+};
+
+const kindLabel: Record<string, string> = {
+    chat: 'Chat',
+    image: 'Gambar',
+};
+
 export default function AdminRequests({
     requests,
     filters,
@@ -41,27 +61,83 @@ export default function AdminRequests({
     trend,
 }: {
     requests: Paginated;
-    filters: { status?: string; kind?: string; q?: string };
+    filters: { status?: string; kind?: string; q?: string; range?: number };
     totals: { requests: number; cost: number; tokens: number };
     trend: { date: string; requests: number; cost: number }[];
 }) {
     const [q, setQ] = useState(filters.q ?? '');
+    const range = Number(filters.range ?? 30);
 
-    const apply = (payload: Record<string, string>) => {
+    useEffect(() => {
+        if (window.location.search !== '') {
+            return;
+        }
+
+        const raw = window.localStorage.getItem('lumara:admin-requests-view');
+
+        if (!raw) {
+            return;
+        }
+
+        try {
+            const saved = JSON.parse(raw) as Record<string, string | number>;
+
+            if (Object.keys(saved).length > 0) {
+                router.get('/admin/permintaan', saved, { preserveState: true, replace: true });
+            }
+        } catch {
+            window.localStorage.removeItem('lumara:admin-requests-view');
+        }
+    }, []);
+
+    const apply = (payload: Record<string, string | number>) => {
         router.get('/admin/permintaan', { ...filters, ...payload }, { preserveState: true, preserveScroll: true });
+    };
+
+    const saveView = () => {
+        window.localStorage.setItem('lumara:admin-requests-view', JSON.stringify(filters));
+        toast.success('Tampilan filter saat ini disimpan dan dipakai saat halaman dibuka kembali.');
+    };
+
+    const exportCsv = () => {
+        if (requests.data.length === 0) {
+            toast.info('Belum ada permintaan untuk diekspor.');
+            return;
+        }
+
+        const header = ['Tanggal', 'Pengguna', 'Model', 'Jenis', 'Token Masuk', 'Token Keluar', 'Biaya', 'Status'];
+        const rows = requests.data.map((row) => [
+            row.created_at ?? '',
+            row.user,
+            row.model ?? '',
+            row.kind,
+            row.tokens_in,
+            row.tokens_out,
+            row.cost,
+            statusLabel[row.status] ?? row.status,
+        ]);
+        const csv = [header, ...rows]
+            .map((cells) => cells.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+            .join('\r\n');
+        const blob = new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+
+        link.href = url;
+        link.download = `permintaan-lumara-${new Date().toISOString().slice(0, 10)}.csv`;
+        link.click();
+        URL.revokeObjectURL(url);
+        toast.success('CSV permintaan diunduh.');
     };
 
     const series = trend.length > 0 ? trend : [{ date: '01 Jan', requests: 0, cost: 0 }];
     const maxRequests = Math.max(1, ...series.map((point) => point.requests));
     const maxCost = Math.max(1, ...series.map((point) => point.cost));
     const points = series.length > 1 ? series.length - 1 : 1;
+    const step = Math.max(1, Math.floor(series.length / 6));
 
-    const requestLine = series
-        .map((point, index) => `${(index / points) * 620},${120 - (point.requests / maxRequests) * 92}`)
-        .join(' ');
-    const costLine = series
-        .map((point, index) => `${(index / points) * 620},${124 - (point.cost / maxCost) * 70}`)
-        .join(' ');
+    const requestLine = series.map((point, index) => `${(index / points) * 620},${120 - (point.requests / maxRequests) * 92}`).join(' ');
+    const costLine = series.map((point, index) => `${(index / points) * 620},${124 - (point.cost / maxCost) * 70}`).join(' ');
     const requestArea = `0,140 ${requestLine} 620,140`;
 
     return (
@@ -81,13 +157,13 @@ export default function AdminRequests({
                         </p>
                     </div>
                     <div className="flex items-center gap-2">
-                        <button type="button" className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-4 py-2.5 text-[11.5px] font-medium">
+                        <button type="button" onClick={saveView} className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-4 py-2.5 text-[11.5px] font-medium">
                             <Save className="size-3.5" />
                             Simpan tampilan
                         </button>
                         <button
                             type="button"
-                            onClick={() => apply({ status: filters.status ?? '' })}
+                            onClick={exportCsv}
                             className="inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-2.5 text-[11.5px] font-medium text-white dark:bg-white dark:text-ink"
                         >
                             <Download className="size-3.5" />
@@ -98,13 +174,13 @@ export default function AdminRequests({
 
                 <div className="flex flex-wrap items-center gap-2">
                     <select
-                        value={filters.kind ?? ''}
-                        onChange={(event) => apply({ kind: event.target.value })}
+                        value={range}
+                        onChange={(event) => apply({ range: event.target.value })}
                         className="h-9 rounded-full border border-border bg-card px-3.5 text-[11px] outline-none"
                     >
-                        <option value="">30 Hari Terakhir</option>
-                        <option value="chat">Chat</option>
-                        <option value="image">Gambar</option>
+                        <option value={7}>7 Hari Terakhir</option>
+                        <option value={30}>30 Hari Terakhir</option>
+                        <option value={90}>90 Hari Terakhir</option>
                     </select>
                     <select
                         value={filters.status ?? ''}
@@ -115,6 +191,15 @@ export default function AdminRequests({
                         <option value="success">Sukses</option>
                         <option value="failed">Gagal</option>
                         <option value="pending">Menunggu</option>
+                    </select>
+                    <select
+                        value={filters.kind ?? ''}
+                        onChange={(event) => apply({ kind: event.target.value })}
+                        className="h-9 rounded-full border border-border bg-card px-3.5 text-[11px] outline-none"
+                    >
+                        <option value="">Jenis: Semua</option>
+                        <option value="chat">Chat</option>
+                        <option value="image">Gambar</option>
                     </select>
                     <form
                         onSubmit={(event) => {
@@ -127,7 +212,7 @@ export default function AdminRequests({
                         <input
                             value={q}
                             onChange={(event) => setQ(event.target.value)}
-                            placeholder="Semua Model"
+                            placeholder="Cari model atau pengguna..."
                             className="h-9 w-full rounded-full border border-border bg-card pl-9 pr-3 text-[11px] outline-none"
                         />
                     </form>
@@ -146,12 +231,34 @@ export default function AdminRequests({
 
                 <div className="flex flex-wrap items-center gap-2 text-[9.5px]">
                     <span className="text-muted-foreground">Filter terpasang:</span>
-                    {['30 Hari Terakhir', 'Semua Workspace', `Status: ${filters.status ? filters.status : 'Sukses 200'}`].map((chip) => (
-                        <span key={chip} className="inline-flex items-center gap-1.5 rounded-full bg-[#efe9fd] px-2.5 py-1 text-[#5b3fc9]">
-                            {chip}
-                            <span className="text-[10px] leading-none">×</span>
-                        </span>
-                    ))}
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#efe9fd] px-2.5 py-1 text-[#5b3fc9]">
+                        {range} Hari Terakhir
+                    </span>
+                    {filters.status && (
+                        <button type="button" onClick={() => apply({ status: '' })} className="inline-flex items-center gap-1.5 rounded-full bg-[#efe9fd] px-2.5 py-1 text-[#5b3fc9]">
+                            Status: {statusLabel[filters.status] ?? filters.status}
+                            <X className="size-2.5" />
+                        </button>
+                    )}
+                    {filters.kind && (
+                        <button type="button" onClick={() => apply({ kind: '' })} className="inline-flex items-center gap-1.5 rounded-full bg-[#efe9fd] px-2.5 py-1 text-[#5b3fc9]">
+                            Jenis: {kindLabel[filters.kind] ?? filters.kind}
+                            <X className="size-2.5" />
+                        </button>
+                    )}
+                    {filters.q && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setQ('');
+                                apply({ q: '' });
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-full bg-[#efe9fd] px-2.5 py-1 text-[#5b3fc9]"
+                        >
+                            Cari: {filters.q}
+                            <X className="size-2.5" />
+                        </button>
+                    )}
                 </div>
 
                 <div className="rounded-[16px] border border-border bg-card p-5">
@@ -174,8 +281,12 @@ export default function AdminRequests({
 
                     <div className="mt-5 flex gap-3">
                         <div className="flex flex-col justify-between py-1 text-[8.5px] text-muted-foreground">
-                            <span>{formatNumber(Math.max(1, Math.round(maxRequests / 1000)))}k req / {rupiah(Math.round(maxCost / 4))}</span>
-                            <span>{formatNumber(Math.round(maxRequests / 2000))}k req / {rupiah(Math.round(maxCost / 8))}</span>
+                            <span>
+                                {formatNumber(Math.max(1, Math.round(maxRequests)))} req / {rupiah(Math.round(maxCost))}
+                            </span>
+                            <span>
+                                {formatNumber(Math.round(maxRequests / 2))} req / {rupiah(Math.round(maxCost / 2))}
+                            </span>
                             <span className="opacity-0">-</span>
                         </div>
                         <div className="relative min-w-0 flex-1">
@@ -191,14 +302,14 @@ export default function AdminRequests({
                                 ))}
                                 <polygon points={requestArea} fill="url(#reqFill)" />
                                 <polyline points={requestLine} fill="none" stroke="#7c5cff" strokeWidth="2" strokeLinejoin="round" />
-                                <polyline points={costLine} fill="none" stroke="#14141a" strokeWidth="1.6" strokeDasharray="0" strokeLinejoin="round" />
+                                <polyline points={costLine} fill="none" stroke="#14141a" strokeWidth="1.6" strokeLinejoin="round" />
                             </svg>
                         </div>
                     </div>
 
                     <div className="mt-2 flex justify-between pl-8 text-[8.5px] text-muted-foreground">
                         {series
-                            .filter((_, index) => index % Math.max(1, Math.floor(series.length / 6)) === 0)
+                            .filter((_, index) => index % step === 0)
                             .map((point) => (
                                 <span key={point.date}>{point.date}</span>
                             ))}
@@ -208,7 +319,7 @@ export default function AdminRequests({
                 <div className="rounded-[16px] border border-border bg-card p-5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <h2 className="text-[15px] font-semibold tracking-[-0.02em]">Rincian Beban Harian Terakhir</h2>
-                        <span className="rounded-full bg-secondary px-2.5 py-1 text-[9px] text-muted-foreground">5 Siklus Terakhir</span>
+                        <span className="rounded-full bg-secondary px-2.5 py-1 text-[9px] text-muted-foreground">{requests.data.length} Baris Ditampilkan</span>
                     </div>
 
                     <table className="mt-4 w-full">
@@ -223,7 +334,7 @@ export default function AdminRequests({
                             </tr>
                         </thead>
                         <tbody>
-                            {requests.data.slice(0, 8).map((row) => (
+                            {requests.data.map((row) => (
                                 <tr key={row.id} className="border-t border-border/70 text-[10.5px]">
                                     <td className="py-3">
                                         <span className="font-mono text-[10px]">{row.created_at}</span>
@@ -236,8 +347,8 @@ export default function AdminRequests({
                                     <td className="py-3 text-muted-foreground">{formatNumber(row.tokens_out)}</td>
                                     <td className="py-3 font-medium">{rupiah(row.cost)}</td>
                                     <td className="py-3 text-right">
-                                        <span className={cn('rounded-full px-2 py-1 text-[9px] font-medium', statusTone[row.status] ?? 'bg-secondary text-muted-foreground')}>
-                                            {row.status === 'success' ? 'Sukses' : row.status}
+                                        <span className={cn('rounded-full px-2 py-1 text-[9px] font-medium', statusTone[statusKey[row.status] ?? row.status] ?? 'bg-secondary text-muted-foreground')}>
+                                            {statusLabel[row.status] ?? row.status}
                                         </span>
                                     </td>
                                 </tr>
@@ -245,7 +356,7 @@ export default function AdminRequests({
                             {requests.data.length === 0 && (
                                 <tr>
                                     <td colSpan={6} className="py-8 text-center text-[11px] text-muted-foreground">
-                                        Belum ada permintaan tercatat.
+                                        Tidak ada permintaan yang cocok dengan filter ini.
                                     </td>
                                 </tr>
                             )}
@@ -257,7 +368,9 @@ export default function AdminRequests({
                             {formatNumber(totals.requests)} permintaan · {formatNumber(totals.tokens)} token · {rupiah(totals.cost)}
                         </span>
                         <div className="flex items-center gap-2">
-                            <span>Halaman {requests.current_page} dari {requests.last_page}</span>
+                            <span>
+                                Halaman {requests.current_page} dari {requests.last_page}
+                            </span>
                             <button
                                 type="button"
                                 disabled={!requests.prev_page_url}

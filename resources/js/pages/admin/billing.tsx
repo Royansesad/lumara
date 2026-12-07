@@ -26,6 +26,7 @@ export default function AdminBilling({
     const pending = invoices.filter((invoice) => invoice.status !== 'Lunas');
     const failed = invoices.filter((invoice) => invoice.status === 'Gagal');
     const filtered = tab === 'Semua' ? invoices : invoices.filter((invoice) => invoice.status === tab);
+    const upcoming = (pending.length > 0 ? pending : invoices).slice(0, 3);
 
     const summary = [
         {
@@ -226,13 +227,13 @@ export default function AdminBilling({
                                         <h2 className="text-[14px] font-semibold tracking-[-0.02em]">Pembayaran Mendatang</h2>
                                         <p className="text-[9.5px] text-muted-foreground">Penagihan otomatis terjadwal dalam 14 hari ke depan</p>
                                     </div>
-                                    <span className="rounded-full bg-secondary px-2 py-0.5 text-[8.5px]">{pending.length} Jadwal</span>
+                                    <span className="rounded-full bg-secondary px-2 py-0.5 text-[8.5px]">{upcoming.length} Jadwal</span>
                                 </div>
                                 <MoreVertical className="size-4 text-muted-foreground" />
                             </div>
 
                             <div className="mt-3 space-y-2.5">
-                                {(pending.length > 0 ? pending : invoices).slice(0, 3).map((invoice) => (
+                                {upcoming.map((invoice) => (
                                     <div key={`up-${invoice.id}`} className="rounded-[12px] border border-border p-3">
                                         <div className="flex items-center gap-2">
                                             <span className="grid size-7 place-items-center rounded-md bg-[#efe7fd] text-[8.5px] font-semibold text-[#5b3fc9]">

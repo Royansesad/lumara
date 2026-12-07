@@ -6,8 +6,11 @@ use App\Models\AiModel;
 use App\Models\AutomationRule;
 use App\Models\Plan;
 use App\Models\PromptTemplate;
+use App\Models\RolePermission;
 use App\Models\Subscription;
+use App\Models\SupportTicket;
 use App\Models\User;
+use App\Models\WorkspaceSetting;
 use Illuminate\Database\Seeder;
 
 class LumaraSeeder extends Seeder
@@ -95,6 +98,20 @@ class LumaraSeeder extends Seeder
 
         foreach ($automations as $automation) {
             AutomationRule::query()->updateOrCreate(['name' => $automation['name']], $automation);
+        }
+
+        RolePermission::ensureDefaults();
+
+        WorkspaceSetting::put('workspace_owner_id', (string) $admin->id);
+
+        $tickets = [
+            ['subject' => 'Kendala latensi spike pada endpoint /v1/chat/completions', 'category' => 'Prioritas Tinggi', 'body' => 'Latensi naik di atas 2 detik sejak 14.20 WIB. Mohon periksa antrean gateway.', 'status' => SupportTicket::STATUS_IN_PROGRESS],
+            ['subject' => 'Permintaan penambahan kuota rate limit 5.000 RPM kluster JKT', 'category' => 'Infrastruktur', 'body' => 'Kami berencana menaikkan trafik harian. Mohon tinjau batas 5.000 request per menit.', 'status' => SupportTicket::STATUS_OPEN],
+            ['subject' => 'Verifikasi integrasi webhook tagihan otomatis Enterprise', 'category' => 'Finansial & Tagihan', 'body' => 'Webhook tagihan sudah terpasang di staging dan perlu diverifikasi tim platform.', 'status' => SupportTicket::STATUS_CLOSED],
+        ];
+
+        foreach ($tickets as $ticket) {
+            SupportTicket::query()->updateOrCreate(['subject' => $ticket['subject']], [...$ticket, 'user_id' => $admin->id, 'closed_at' => $ticket['status'] === SupportTicket::STATUS_CLOSED ? now() : null]);
         }
     }
 }

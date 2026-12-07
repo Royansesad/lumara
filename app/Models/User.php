@@ -37,7 +37,7 @@ use Laravel\Fortify\TwoFactorAuthenticatable;
  * @property Carbon|null $updated_at
  * @property-read Subscription|null $subscription
  */
-#[Fillable(['name', 'email', 'password', 'role', 'headline', 'bio', 'avatar_path', 'timezone', 'last_seen_at'])]
+#[Fillable(['name', 'email', 'password', 'role', 'headline', 'bio', 'avatar_path', 'timezone', 'last_seen_at', 'is_active', 'workspace_tag'])]
 #[Hidden(['password', 'two_factor_secret', 'two_factor_recovery_codes', 'remember_token'])]
 class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
 {
@@ -54,6 +54,7 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
             'password' => 'hashed',
             'two_factor_confirmed_at' => 'datetime',
             'last_seen_at' => 'datetime',
+            'is_active' => 'boolean',
         ];
     }
 
@@ -116,6 +117,11 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
     public function isAdmin(): bool
     {
         return $this->role === 'admin';
+    }
+
+    public function isActive(): bool
+    {
+        return $this->is_active;
     }
 
     public function firstName(): string

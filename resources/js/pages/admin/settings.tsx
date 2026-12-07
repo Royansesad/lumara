@@ -1,42 +1,129 @@
-import { Head } from '@inertiajs/react';
-import { BookOpen, Check, CircleAlert, Lock, Mail, MoreVertical, Send, ShieldCheck, SquareArrowOutUpRight, UserPlus } from 'lucide-react';
+import { Head, router } from '@inertiajs/react';
+import { BookOpen, Check, CircleAlert, Lock, Mail, Send, ShieldCheck, SquareArrowOutUpRight, UserPlus, X } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
-type Role = { name: string; label: string; users: number; permissions: string[] };
+type Role = {
+    role: string;
+    label: string;
+    description: string | null;
+    users: number;
+    can_view: boolean;
+    can_edit: boolean;
+    can_delete: boolean;
+    is_locked: boolean;
+};
 
-const permissionMatrix = [
-    { role: 'Pemilik (Owner)', badge: 'Bawaan', desc: 'Kontrol penuh seluruh ekosistem, penagihan, dan kuota', view: true, edit: true, remove: true, locked: true },
-    { role: 'Admin', desc: 'Pengelolaan model, otomasi, dan konfigurasi API', view: true, edit: true, remove: true },
-    { role: 'Moderator', desc: 'Pemeriksaan prompt, penegakan guardrail, dan log audit', view: true, edit: true, remove: false },
-    { role: 'Finance', desc: 'Akses laporan finansial, faktur, dan manajemen paket', view: true, edit: false, remove: false },
-];
+type Activity = { id: number; time: string | null; user: string; action: string; status: string };
+type Person = { id: number; name: string; email: string; role: string; is_active: boolean };
 
-const activity = [
-    { time: '15 Jan 2026, 14:28', user: 'Rian Pratama', action: 'Mengubah izin peran Moderator', status: 'Sukses' },
-    { time: '15 Jan 2026, 11:15', user: 'Sarah Salsabila', action: 'Login via 2FA Klaster SGP', status: 'Sukses' },
-    { time: '14 Jan 2026, 19:40', user: 'Dimas Anggara', action: 'Membuat kunci API staging', status: 'Sukses' },
-    { time: '14 Jan 2026, 09:12', user: 'Sistem Keamanan', action: 'Peringatan percobaan login dari IP baru', status: 'Tertunda' },
-    { time: '13 Jan 2026, 16:05', user: 'Anisa Lestari', action: 'Ekspor log audit penagihan', status: 'Sukses' },
-];
+type Props = {
+    roles: Role[];
+    users: Person[];
+    activity: Activity[];
+    settings: { two_factor_required: boolean; owner_id: number | null; owner_name: string | null };
+};
 
-export default function AdminSettings({ roles, users }: { roles: Role[]; users: { id: number; name: string; email: string; role: string }[] }) {
+export default function AdminSettings({ roles, users, activity, settings }: Props) {
+    const [matrix, setMatrix] = useState(roles);
     const [email, setEmail] = useState('');
-    const [role, setRole] = useState('Moderator');
-    const [twoFactor, setTwoFactor] = useState(true);
+    const [role, setRole] = useState('user');
+    const [twoFactor, setTwoFactor] = useState(settings.two_factor_required);
+    const [ownerId, setOwnerId] = useState<number | null>(settings.owner_id);
+    const [ownerName, setOwnerName] = useState<string | null>(settings.owner_name);
+    const [banner, setBanner] = useState<string | null>(null);
+    const [transferOpen, setTransferOpen] = useState(false);
+    const [transferId, setTransferId] = useState(users.find((user) => user.role === 'admin')?.id ?? users[0]?.id ?? 0);
+    const [inviteResult, setInviteResult] = useState<{ email: string; password: string } | null>(null);
+    const [busy, setBusy] = useState(false);
+
+    const flash = (message: string) => {
+        setBanner(message);
+        window.setTimeout(() => setBanner(null), 4000);
+    };
+
+    const togglePermission = async (row: Role, field: 'can_view' | 'can_edit' | 'can_delete') => {
+        if (row.is_locked) {
+            return;
+        }
+
+        const next = { ...row, [field]: !row[field] };
+
+        try {
+            await api.patch(`/admin/pengaturan/peran/${row.role}`, {
+                can_view: next.can_view,
+                can_edit: next.can_edit,
+                can_delete: next.can_delete,
+            });
+            setMatrix((current) => current.map((item) => (item.role === row.role ? next : item)));
+            flash(`Izin peran ${row.label} diperbarui.`);
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Gagal memperbarui izin peran.');
+        }
+    };
+
+    const toggleTwoFactor = async () => {
+        const next = !twoFactor;
+
+        try {
+            await api.patch('/admin/pengaturan/keamanan', { two_factor_required: next });
+            setTwoFactor(next);
+            flash(next ? '2FA diwajibkan untuk workspace.' : '2FA dibuat opsional.');
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Gagal memperbarui kebijakan 2FA.');
+        }
+    };
+
+    const invite = async () => {
+        setBusy(true);
+
+        try {
+            const result = await api.post<{ message: string; temporary_password: string }>('/admin/pengaturan/undang', { email, role });
+            setInviteResult({ email, password: result.temporary_password });
+            setEmail('');
+            flash(result.message);
+            router.reload({ only: ['users', 'activity'] });
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Gagal mengirim undangan.');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const transfer = async () => {
+        setBusy(true);
+
+        try {
+            const result = await api.post<{ owner: { id: number; name: string } }>('/admin/pengaturan/kepemilikan', { user_id: transferId });
+            setOwnerId(result.owner.id);
+            setOwnerName(result.owner.name);
+            setTransferOpen(false);
+            flash(`Kepemilikan workspace dialihkan ke ${result.owner.name}.`);
+            router.reload({ only: ['activity', 'users', 'roles'] });
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Gagal mengalihkan kepemilikan.');
+        } finally {
+            setBusy(false);
+        }
+    };
 
     return (
         <>
             <Head title="Pengaturan & Peran" />
 
             <div className="space-y-5">
-                <div className="flex justify-end">
-                    <span className="inline-flex items-center gap-2 rounded-full border border-[#cfe8da] bg-[#f2fbf6] px-3 py-1.5 text-[9.5px] text-[#2f9e63]">
-                        <Check className="size-3" />
-                        Peran diperbarui
-                        <span className="text-[#7fb99a]">×</span>
-                    </span>
+                <div className="flex min-h-8 justify-end">
+                    {banner && (
+                        <span className="inline-flex items-center gap-2 rounded-full border border-[#cfe8da] bg-[#f2fbf6] px-3 py-1.5 text-[9.5px] text-[#2f9e63]">
+                            <Check className="size-3" />
+                            {banner}
+                            <button type="button" onClick={() => setBanner(null)} aria-label="Tutup" className="text-[#7fb99a]">
+                                <X className="size-2.5" />
+                            </button>
+                        </span>
+                    )}
                 </div>
 
                 <div>
@@ -44,9 +131,7 @@ export default function AdminSettings({ roles, users }: { roles: Role[]; users: 
                         Pusat Kendali Sistem <span className="mx-1 text-[#7c5cff]">●</span> Workspace Production
                     </p>
                     <h1 className="mt-1.5 text-[30px] font-semibold tracking-[-0.03em]">Pengaturan &amp; Peran</h1>
-                    <p className="mt-1 max-w-[520px] text-[12px] leading-6 text-muted-foreground">
-                        Kelola identitas workspace, struktur hak akses anggota, dan protokol keamanan data.
-                    </p>
+                    <p className="mt-1 max-w-[520px] text-[12px] leading-6 text-muted-foreground">Kelola identitas workspace, struktur hak akses anggota, dan protokol keamanan data.</p>
                 </div>
 
                 <div className="grid items-start gap-6 lg:grid-cols-[228px_minmax(0,1fr)]">
@@ -62,8 +147,9 @@ export default function AdminSettings({ roles, users }: { roles: Role[]; users: 
                                 <BookOpen className="size-3.5" />
                                 Dokumentasi Tata Kelola
                             </p>
-                            <p className="mt-1 text-[10px] leading-5 text-muted-foreground">
-                                Pahami batasan granular setiap peran dalam matriks RBAC sebelum melakukan delegasi hak istimewa.
+                            <p className="mt-1 text-[10px] leading-5 text-muted-foreground">Pahami batasan granular setiap peran dalam matriks RBAC sebelum melakukan delegasi hak istimewa.</p>
+                            <p className="mt-2 text-[9.5px] text-muted-foreground">
+                                Pemilik workspace: <span className="font-medium text-foreground">{ownerName ?? 'Belum ditentukan'}</span>
                             </p>
                         </div>
                     </div>
@@ -77,7 +163,10 @@ export default function AdminSettings({ roles, users }: { roles: Role[]; users: 
                                 </div>
                                 <button
                                     type="button"
-                                    onClick={() => toast.info('Undangan anggota dikirim melalui email workspace.')}
+                                    onClick={() => {
+                                        document.getElementById('invite-email')?.focus();
+                                        document.getElementById('invite-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                    }}
                                     className="inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-2.5 text-[11px] font-medium text-white dark:bg-white dark:text-ink"
                                 >
                                     <UserPlus className="size-3.5" />
@@ -96,34 +185,40 @@ export default function AdminSettings({ roles, users }: { roles: Role[]; users: 
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {permissionMatrix.map((row) => (
+                                    {matrix.map((row) => (
                                         <tr key={row.role} className="border-b border-border/70">
                                             <td className="px-4 py-3.5">
                                                 <div className="flex flex-wrap items-center gap-1.5">
-                                                    <p className="text-[11.5px] font-medium">{row.role}</p>
-                                                    {row.badge && (
-                                                        <span className="rounded-full bg-[#efe7fd] px-1.5 py-0.5 text-[8px] font-medium text-[#5b3fc9]">{row.badge}</span>
-                                                    )}
+                                                    <p className="text-[11.5px] font-medium">{row.label}</p>
+                                                    {row.is_locked && <span className="rounded-full bg-[#efe7fd] px-1.5 py-0.5 text-[8px] font-medium text-[#5b3fc9]">Bawaan</span>}
+                                                    {row.users > 0 && <span className="text-[8.5px] text-muted-foreground">{row.users} akun</span>}
                                                 </div>
-                                                <p className="mt-0.5 max-w-[300px] text-[9.5px] leading-4 text-muted-foreground">{row.desc}</p>
+                                                <p className="mt-0.5 max-w-[300px] text-[9.5px] leading-4 text-muted-foreground">{row.description}</p>
                                             </td>
-                                            {[row.view, row.edit, row.remove].map((value, index) => (
-                                                <td key={index} className="px-2 py-3.5">
-                                                    <span className={cn('grid size-4 place-items-center rounded-[3px] border', value ? 'border-ink bg-ink text-white dark:border-white dark:bg-white dark:text-ink' : 'border-border')}>
-                                                        {value && <Check className="size-2.5" />}
-                                                    </span>
+                                            {(['can_view', 'can_edit', 'can_delete'] as const).map((field) => (
+                                                <td key={field} className="px-2 py-3.5">
+                                                    <button
+                                                        type="button"
+                                                        disabled={row.is_locked}
+                                                        onClick={() => void togglePermission(row, field)}
+                                                        aria-label={`${row.label} ${field}`}
+                                                        className={cn(
+                                                            'grid size-4 place-items-center rounded-[3px] border transition disabled:opacity-70',
+                                                            row[field] ? 'border-ink bg-ink text-white dark:border-white dark:bg-white dark:text-ink' : 'border-border hover:border-ink/40',
+                                                        )}
+                                                    >
+                                                        {row[field] && <Check className="size-2.5" />}
+                                                    </button>
                                                 </td>
                                             ))}
-                                            <td className="px-2 py-3.5">
-                                                {row.locked ? <Lock className="size-3.5 text-muted-foreground" /> : <MoreVertical className="size-3.5 text-muted-foreground" />}
-                                            </td>
+                                            <td className="px-2 py-3.5">{row.is_locked ? <Lock className="size-3.5 text-muted-foreground" /> : <span className="text-[9px] text-muted-foreground">Dapat diubah</span>}</td>
                                         </tr>
                                     ))}
                                 </tbody>
                             </table>
                         </div>
 
-                        <div className="rounded-[16px] border border-border bg-card p-5">
+                        <div id="invite-form" className="rounded-[16px] border border-border bg-card p-5">
                             <div className="flex items-center gap-2">
                                 <span className="grid size-8 place-items-center rounded-full bg-[#e6e1fb]">
                                     <Send className="size-3.5 text-[#5b3fc9]" />
@@ -140,6 +235,7 @@ export default function AdminSettings({ roles, users }: { roles: Role[]; users: 
                                     <div className="relative mt-1">
                                         <Mail className="pointer-events-none absolute left-3.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                                         <input
+                                            id="invite-email"
                                             value={email}
                                             onChange={(event) => setEmail(event.target.value)}
                                             placeholder="alexandra.siregar@gmail.com"
@@ -148,7 +244,7 @@ export default function AdminSettings({ roles, users }: { roles: Role[]; users: 
                                     </div>
                                     <p className="mt-1 flex items-center gap-1 text-[9px] text-[#c2413a]">
                                         <CircleAlert className="size-2.5" />
-                                        Format email harus menggunakan domain terdaftar workspace (@lumara.ai)
+                                        Akun dibuat dengan kata sandi sementara dan tautan atur ulang kata sandi.
                                     </p>
                                 </div>
 
@@ -159,25 +255,16 @@ export default function AdminSettings({ roles, users }: { roles: Role[]; users: 
                                         onChange={(event) => setRole(event.target.value)}
                                         className="mt-1 h-10 w-full rounded-[8px] border border-border bg-card px-3 text-[11px] outline-none"
                                     >
-                                        {roles.map((item) => (
-                                            <option key={item.name} value={item.label}>
-                                                {item.label}
-                                            </option>
-                                        ))}
+                                        <option value="user">Kreator</option>
+                                        <option value="admin">Administrator</option>
                                     </select>
                                 </div>
 
                                 <button
                                     type="button"
-                                    onClick={() => {
-                                        if (!email.includes('@')) {
-                                            toast.error('Masukkan alamat email yang valid.');
-                                            return;
-                                        }
-                                        toast.success(`Undangan terkirim ke ${email} sebagai ${role}.`);
-                                        setEmail('');
-                                    }}
-                                    className="h-10 rounded-full bg-ink px-4 text-[10px] font-medium leading-tight text-white dark:bg-white dark:text-ink"
+                                    disabled={busy || !email.includes('@')}
+                                    onClick={() => void invite()}
+                                    className="h-10 rounded-full bg-ink px-4 text-[10px] font-medium leading-tight text-white disabled:opacity-50 dark:bg-white dark:text-ink"
                                 >
                                     Kirim
                                     <br />
@@ -198,7 +285,7 @@ export default function AdminSettings({ roles, users }: { roles: Role[]; users: 
                                 type="button"
                                 role="switch"
                                 aria-checked={twoFactor}
-                                onClick={() => setTwoFactor((value) => !value)}
+                                onClick={() => void toggleTwoFactor()}
                                 className={cn('relative h-6 w-11 shrink-0 rounded-full transition', twoFactor ? 'bg-[#14141a] dark:bg-white' : 'bg-border')}
                             >
                                 <span className={cn('absolute top-0.5 size-5 rounded-full bg-white shadow-sm transition-all dark:bg-[#14141a]', twoFactor ? 'left-[22px]' : 'left-0.5')} />
@@ -208,7 +295,7 @@ export default function AdminSettings({ roles, users }: { roles: Role[]; users: 
                         <div>
                             <div className="flex items-center justify-between">
                                 <h3 className="text-[13px] font-semibold tracking-[-0.02em]">Log Aktivitas Keamanan</h3>
-                                <span className="text-[9px] text-muted-foreground">5 peristiwa terbaru</span>
+                                <span className="text-[9px] text-muted-foreground">{activity.length} peristiwa terbaru</span>
                             </div>
                             <table className="mt-2 w-full">
                                 <thead>
@@ -221,23 +308,25 @@ export default function AdminSettings({ roles, users }: { roles: Role[]; users: 
                                 </thead>
                                 <tbody>
                                     {activity.map((item) => (
-                                        <tr key={item.time} className="border-b border-border/70 text-[10px]">
+                                        <tr key={item.id} className="border-b border-border/70 text-[10px]">
                                             <td className="px-3 py-2.5 text-muted-foreground">{item.time}</td>
                                             <td className="px-3 py-2.5 font-medium">{item.user}</td>
                                             <td className="px-3 py-2.5 text-muted-foreground">{item.action}</td>
                                             <td className="px-3 py-2.5 text-right">
-                                                <span
-                                                    className={cn(
-                                                        'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[8.5px] font-medium',
-                                                        item.status === 'Sukses' ? 'bg-[#e3f4ea] text-[#2f9e63]' : 'bg-[#fdf3dd] text-[#b07818]',
-                                                    )}
-                                                >
-                                                    <span className={cn('size-1 rounded-full', item.status === 'Sukses' ? 'bg-[#4cb47e]' : 'bg-[#f5b13d]')} />
+                                                <span className="inline-flex items-center gap-1 rounded-full bg-[#e3f4ea] px-2 py-0.5 text-[8.5px] font-medium text-[#2f9e63]">
+                                                    <span className="size-1 rounded-full bg-[#4cb47e]" />
                                                     {item.status}
                                                 </span>
                                             </td>
                                         </tr>
                                     ))}
+                                    {activity.length === 0 && (
+                                        <tr>
+                                            <td colSpan={4} className="py-6 text-center text-[10.5px] text-muted-foreground">
+                                                Belum ada aktivitas admin tercatat.
+                                            </td>
+                                        </tr>
+                                    )}
                                 </tbody>
                             </table>
                         </div>
@@ -248,12 +337,11 @@ export default function AdminSettings({ roles, users }: { roles: Role[]; users: 
                                 Zona Bahaya
                             </p>
                             <p className="mt-1.5 text-[10px] leading-5 text-[#8a5f5c]">
-                                Tindakan di bawah bersifat permanen dan akan menghapus akses seluruh anggota serta kredensial API. Pastikan Anda telah
-                                mengunduh cadangan data workspace.
+                                Mengalihkan kepemilikan memberi hak administrator penuh kepada pengguna lain. Tindakan ini tercatat pada log aktivitas.
                             </p>
                             <button
                                 type="button"
-                                onClick={() => toast.info('Pemindahan kepemilikan memerlukan konfirmasi pemilik.')}
+                                onClick={() => setTransferOpen(true)}
                                 className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[#e9bcb8] bg-white px-3.5 py-2 text-[10px] font-medium text-[#c2413a]"
                             >
                                 <SquareArrowOutUpRight className="size-3" />
@@ -263,6 +351,59 @@ export default function AdminSettings({ roles, users }: { roles: Role[]; users: 
                     </div>
                 </div>
             </div>
+
+            {transferOpen && (
+                <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" onClick={() => setTransferOpen(false)}>
+                    <div className="w-full max-w-sm rounded-[18px] bg-card p-5 shadow-xl" onClick={(event) => event.stopPropagation()}>
+                        <div className="flex items-start justify-between">
+                            <p className="text-[13px] font-semibold">Alihkan kepemilikan workspace</p>
+                            <button type="button" onClick={() => setTransferOpen(false)} aria-label="Tutup">
+                                <X className="size-3.5 text-muted-foreground" />
+                            </button>
+                        </div>
+                        <p className="mt-1 text-[10px] leading-4 text-muted-foreground">Pilih anggota yang akan menjadi pemilik. Mereka akan mendapat peran Administrator.</p>
+                        <select
+                            value={transferId}
+                            onChange={(event) => setTransferId(Number(event.target.value))}
+                            className="mt-3 h-10 w-full rounded-[8px] border border-border bg-card px-3 text-[11px] outline-none"
+                        >
+                            {users.map((person) => (
+                                <option key={person.id} value={person.id}>
+                                    {person.name} · {person.email}
+                                </option>
+                            ))}
+                        </select>
+                        <button
+                            type="button"
+                            disabled={busy || users.length === 0}
+                            onClick={() => void transfer()}
+                            className="mt-3 w-full rounded-full bg-[#c2413a] py-2.5 text-[11.5px] font-medium text-white disabled:opacity-50"
+                        >
+                            {busy ? 'Memproses...' : 'Alihkan kepemilikan'}
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            {inviteResult && (
+                <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" onClick={() => setInviteResult(null)}>
+                    <div className="w-full max-w-sm rounded-[18px] bg-card p-5 shadow-xl" onClick={(event) => event.stopPropagation()}>
+                        <div className="flex items-start justify-between">
+                            <p className="text-[13px] font-semibold">Undangan dibuat</p>
+                            <button type="button" onClick={() => setInviteResult(null)} aria-label="Tutup">
+                                <X className="size-3.5 text-muted-foreground" />
+                            </button>
+                        </div>
+                        <p className="mt-2 text-[10.5px] leading-5 text-muted-foreground">
+                            Tautan atur kata sandi dikirim ke <span className="font-medium text-foreground">{inviteResult.email}</span>. Kata sandi sementara:
+                        </p>
+                        <code className="mt-2 block rounded-[8px] bg-secondary px-3 py-2 font-mono text-[11px]">{inviteResult.password}</code>
+                        <button type="button" onClick={() => setInviteResult(null)} className="mt-3 w-full rounded-full bg-ink py-2.5 text-[11.5px] font-medium text-white dark:bg-white dark:text-ink">
+                            Selesai
+                        </button>
+                    </div>
+                </div>
+            )}
         </>
     );
 }

@@ -1,4 +1,4 @@
-import { Link, usePage } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 import { Bell, Menu, Moon, Search, Settings, Sun } from 'lucide-react';
 import { useState } from 'react';
 import type { PropsWithChildren } from 'react';
@@ -12,6 +12,7 @@ export default function AdminLayout({ children }: PropsWithChildren) {
     const user = page.props.auth.user;
     const { appearance, updateAppearance } = useAppearance();
     const [mobileOpen, setMobileOpen] = useState(false);
+    const [search, setSearch] = useState('');
 
     return (
         <div className="min-h-screen bg-[#ececee] p-2 lg:p-3 dark:bg-[#08080a]">
@@ -27,12 +28,26 @@ export default function AdminLayout({ children }: PropsWithChildren) {
                         </button>
                         <Link href="/admin" className="lg:hidden"><LumaraMark className="size-8" /></Link>
 
-                        <div className="relative hidden max-w-sm flex-1 md:block">
-                            <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                            <input
-                                placeholder="Cari model, permintaan, atau dokumen..."
-                                className="h-9 w-full rounded-xl border border-border bg-background pl-9 pr-3 text-[11.5px] outline-none focus:border-violet/40"
-                            />
+                        <div className="hidden flex-1 justify-center md:flex">
+                            <form
+                                onSubmit={(event) => {
+                                    event.preventDefault();
+                                    const term = search.trim();
+
+                                    if (term !== '') {
+                                        router.get('/admin/permintaan', { q: term });
+                                    }
+                                }}
+                                className="relative w-full max-w-[420px]"
+                            >
+                                <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                                <input
+                                    value={search}
+                                    onChange={(event) => setSearch(event.target.value)}
+                                    placeholder="Cari model, permintaan, atau dokumen..."
+                                    className="h-9 w-full rounded-xl border border-border bg-background pl-9 pr-3 text-[11.5px] outline-none focus:border-violet/40"
+                                />
+                            </form>
                         </div>
 
                         <div className="ml-auto flex items-center gap-1.5">

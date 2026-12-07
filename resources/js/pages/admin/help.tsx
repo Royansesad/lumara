@@ -1,26 +1,118 @@
-import { Head } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import { ArrowRight, ArrowUpRight, CalendarDays, ChevronDown, ChevronRight, ClipboardCopy, Clock, Mail, MessageSquare, Phone, Terminal, X } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { api } from '@/lib/api';
 import { copyText } from '@/lib/clipboard';
 import { cn } from '@/lib/utils';
 
-const tickets = [
-    { id: '#TCK-8821', category: 'Prioritas Tinggi', title: 'Kendala Latensi Spike pada Endpoint /v1/chat/completions', meta: 'Dibalas oleh Tim Gateway · 14 menit lalu', status: 'Diproses', tone: 'bg-[#efe9fd] text-[#5b3fc9]' },
-    { id: '#TCK-8819', category: 'Infrastruktur', title: 'Permintaan Penambahan Kuota Rate Limit 5.000 RPM Kluster JKT', meta: 'Menunggu konfirmasi admin workspace · 1 jam lalu', status: 'Terbuka', tone: 'bg-[#fdf3dd] text-[#b07818]' },
-    { id: '#TCK-8794', category: 'Finansial & Tagihan', title: 'Verifikasi Integrasi Webhook Tagihan Otomatis Enterprise', meta: 'Diselesaikan oleh Sarah K. · Kemarin, 16:30 WIB', status: 'Selesai', tone: 'bg-[#e3f4ea] text-[#2f9e63]' },
-];
+type Ticket = {
+    id: number;
+    reference: string;
+    category: string;
+    subject: string;
+    body: string;
+    status: string;
+    user: string;
+    created_at: string | null;
+};
+
+type Props = {
+    tickets: Ticket[];
+    status: { ready: boolean; label: string; detail: string };
+    open_count: number;
+};
 
 const faqs = [
-    'Bagaimana cara menaikkan batas kuota token bulanan?',
-    'Berapa lama batas waktu penyelesaian insiden kritis (P1)?',
-    'Bagaimana cara menambahkan IP Whitelist untuk inferensi?',
-    'Apakah data prompt kami digunakan untuk melatih model umum?',
+    {
+        question: 'Bagaimana cara menaikkan batas kuota token bulanan?',
+        answer: 'Buka Pengguna & Paket, pilih akun yang ingin dinaikkan, lalu ubah paket langganannya. Perubahan berlaku seketika.',
+    },
+    {
+        question: 'Berapa lama batas waktu penyelesaian insiden kritis (P1)?',
+        answer: 'Tim platform menanggapi insiden P1 dalam 30 menit dan memberikan pembaruan setiap 2 jam sampai layanan pulih.',
+    },
+    {
+        question: 'Bagaimana cara menambahkan IP Whitelist untuk inferensi?',
+        answer: 'Kirimkan daftar IP melalui tiket kategori Infrastruktur. Tim gateway akan menambahkan konfigurasi whitelist pada kluster terkait.',
+    },
+    {
+        question: 'Apakah data prompt kami digunakan untuk melatih model umum?',
+        answer: 'Tidak. Prompt pelanggan hanya diproses untuk kebutuhan inferensi dan tidak disertakan dalam pelatihan model.',
+    },
 ];
 
-export default function AdminHelp({ channels }: { channels: { title: string; description: string; action: string }[] }) {
+const statusTone: Record<string, string> = {
+    terbuka: 'bg-[#fdf3dd] text-[#b07818]',
+    diproses: 'bg-[#efe9fd] text-[#5b3fc9]',
+    selesai: 'bg-[#e3f4ea] text-[#2f9e63]',
+};
+
+const statusLabel: Record<string, string> = {
+    terbuka: 'Terbuka',
+    diproses: 'Diproses',
+    selesai: 'Selesai',
+};
+
+const categories = ['Prioritas Tinggi', 'Infrastruktur', 'Finansial & Tagihan', 'Konsultasi Dedicated SLA'];
+
+export default function AdminHelp({ tickets, status, open_count }: Props) {
+    const [items, setItems] = useState(tickets);
     const [openFaq, setOpenFaq] = useState(0);
     const [banner, setBanner] = useState(true);
+    const [historyOpen, setHistoryOpen] = useState(false);
+    const [active, setActive] = useState<Ticket | null>(null);
+    const [createOpen, setCreateOpen] = useState(false);
+    const [createCategory, setCreateCategory] = useState(categories[0]);
+    const [subject, setSubject] = useState('');
+    const [body, setBody] = useState('');
+    const [schedule, setSchedule] = useState('');
+    const [busy, setBusy] = useState(false);
+
+    const visible = historyOpen ? items : items.filter((ticket) => ticket.status !== 'selesai');
+    const activeCount = items.filter((ticket) => ticket.status !== 'selesai').length;
+
+    const openCreate = (category: string, scheduled = false) => {
+        setCreateCategory(category);
+        setSubject(scheduled ? 'Konsultasi SLA dengan Solution Architect' : '');
+        setBody('');
+        setSchedule('');
+        setCreateOpen(true);
+    };
+
+    const createTicket = async () => {
+        setBusy(true);
+
+        try {
+            const payloadBody = createCategory === 'Konsultasi Dedicated SLA' && schedule !== '' ? `${body}\n\nJadwal yang diinginkan: ${schedule}` : body;
+            const result = await api.post<{ ticket: Ticket }>('/admin/bantuan', {
+                category: createCategory,
+                subject,
+                body: payloadBody,
+            });
+            setItems((current) => [result.ticket, ...current]);
+            setCreateOpen(false);
+            setSubject('');
+            setBody('');
+            setSchedule('');
+            toast.success(`Tiket ${result.ticket.reference} dibuat.`);
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Gagal membuat tiket.');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const updateStatus = async (ticket: Ticket, next: string) => {
+        try {
+            await api.patch(`/admin/bantuan/${ticket.id}`, { status: next });
+            setItems((current) => current.map((item) => (item.id === ticket.id ? { ...item, status: next } : item)));
+            setActive((current) => (current && current.id === ticket.id ? { ...current, status: next } : current));
+            toast.success(`Tiket ${ticket.reference} diperbarui.`);
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Gagal memperbarui tiket.');
+        }
+    };
 
     return (
         <>
@@ -33,17 +125,22 @@ export default function AdminHelp({ channels }: { channels: { title: string; des
                         <h1 className="mt-1.5 text-[30px] font-semibold tracking-[-0.03em]">Bantuan Admin</h1>
                         <p className="mt-1 text-[12px] text-muted-foreground">Hubungi tim kami atau pantau tiket Anda</p>
                     </div>
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#e9f7ef] px-3 py-1.5 text-[9.5px] text-[#2f9e63]">
-                        <span className="size-1.5 rounded-full bg-[#4cb47e]" />
-                        Semua sistem berjalan normal · 2 mnt lalu
+                    <span
+                        className={cn(
+                            'inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[9.5px]',
+                            status.ready ? 'bg-[#e9f7ef] text-[#2f9e63]' : 'bg-[#fdeaea] text-[#c2413a]',
+                        )}
+                    >
+                        <span className={cn('size-1.5 rounded-full', status.ready ? 'bg-[#4cb47e]' : 'bg-[#e8553f]')} />
+                        {status.label} · {status.detail}
                     </span>
                 </div>
 
-                {banner && (
+                {banner && !status.ready && (
                     <div className="flex flex-wrap items-center gap-3 rounded-[10px] bg-[#f7f6f9] px-4 py-2.5 text-[10px] text-[#4b4b56]">
                         <Clock className="size-3.5 shrink-0" />
-                        <span className="min-w-0 flex-1">Chat belum bisa dimulai. Coba lagi atau kirim email langsung untuk investigasi menyeluruh.</span>
-                        <button type="button" onClick={() => toast.info('Menghubungkan ulang ke tim dukungan...')} className="font-medium">
+                        <span className="min-w-0 flex-1">{status.detail}. Periksa worker antrean atau buka tiket untuk investigasi menyeluruh.</span>
+                        <button type="button" onClick={() => router.reload()} className="font-medium">
                             Coba lagi
                         </button>
                         <button type="button" onClick={() => setBanner(false)} aria-label="Tutup">
@@ -54,9 +151,9 @@ export default function AdminHelp({ channels }: { channels: { title: string; des
 
                 <div className="grid gap-4 md:grid-cols-3">
                     {[
-                        { icon: MessageSquare, title: 'Chat Dukungan Langsung', body: 'Waktu respon rata-rata < 3 menit. Tersedia 24/7 untuk akun Enterprise.', action: 'Mulai chat', primary: true },
-                        { icon: Mail, title: 'Tiket Email Resmi', body: 'Kirim lampiran log audit dan investigasi mendalam ke enterprise@lumara.ai.', action: 'Kirim email' },
-                        { icon: Phone, title: 'Konsultasi Dedicated SLA', body: 'Jadwalkan panggilan teknis 1-on-1 dengan Solution Architect Lumara.', action: 'Pilih jadwal' },
+                        { icon: MessageSquare, title: 'Chat Dukungan Langsung', body: 'Waktu respon rata-rata < 3 menit. Tersedia 24/7 untuk akun Enterprise.', action: 'Mulai chat', primary: true, onClick: () => openCreate('Prioritas Tinggi') },
+                        { icon: Mail, title: 'Tiket Email Resmi', body: 'Kirim lampiran log audit dan investigasi mendalam ke enterprise@lumara.ai.', action: 'Kirim email', href: 'mailto:enterprise@lumara.ai' },
+                        { icon: Phone, title: 'Konsultasi Dedicated SLA', body: 'Jadwalkan panggilan teknis 1-on-1 dengan Solution Architect Lumara.', action: 'Pilih jadwal', onClick: () => openCreate('Konsultasi Dedicated SLA', true) },
                     ].map((channel) => (
                         <div key={channel.title}>
                             <span className="grid size-9 place-items-center rounded-full bg-[#14141a] text-white dark:bg-white dark:text-ink">
@@ -64,17 +161,27 @@ export default function AdminHelp({ channels }: { channels: { title: string; des
                             </span>
                             <p className="mt-3 text-[14px] font-semibold tracking-[-0.02em]">{channel.title}</p>
                             <p className="mt-1 text-[10.5px] leading-5 text-muted-foreground">{channel.body}</p>
-                            <button
-                                type="button"
-                                onClick={() => toast.info(`${channel.action}: saluran dukungan belum aktif pada mode lokal.`)}
-                                className={cn(
-                                    'mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-full px-4 py-2.5 text-[10.5px] font-medium',
-                                    channel.primary ? 'bg-ink text-white dark:bg-white dark:text-ink' : 'border border-border bg-card',
-                                )}
-                            >
-                                {channel.action}
-                                {channel.primary ? <ArrowRight className="size-3" /> : <CalendarDays className="size-3" />}
-                            </button>
+                            {channel.href ? (
+                                <a
+                                    href={channel.href}
+                                    className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-full border border-border bg-card px-4 py-2.5 text-[10.5px] font-medium"
+                                >
+                                    {channel.action}
+                                    <CalendarDays className="size-3" />
+                                </a>
+                            ) : (
+                                <button
+                                    type="button"
+                                    onClick={channel.onClick}
+                                    className={cn(
+                                        'mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-full px-4 py-2.5 text-[10.5px] font-medium',
+                                        channel.primary ? 'bg-ink text-white dark:bg-white dark:text-ink' : 'border border-border bg-card',
+                                    )}
+                                >
+                                    {channel.action}
+                                    {channel.primary ? <ArrowRight className="size-3" /> : <CalendarDays className="size-3" />}
+                                </button>
+                            )}
                         </div>
                     ))}
                 </div>
@@ -84,33 +191,34 @@ export default function AdminHelp({ channels }: { channels: { title: string; des
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2">
                                 <h2 className="text-[15px] font-semibold tracking-[-0.02em]">Tiket Aktif</h2>
-                                <span className="rounded-full bg-secondary px-2 py-0.5 text-[8.5px] text-muted-foreground">{tickets.length} Berjalan</span>
+                                <span className="rounded-full bg-secondary px-2 py-0.5 text-[8.5px] text-muted-foreground">{open_count} Berjalan</span>
                             </div>
-                            <button type="button" className="inline-flex items-center gap-1 text-[9.5px] text-[#5b3fc9]">
-                                Lihat semua riwayat
+                            <button type="button" onClick={() => setHistoryOpen((value) => !value)} className="inline-flex items-center gap-1 text-[9.5px] text-[#5b3fc9]">
+                                {historyOpen ? 'Sembunyikan riwayat' : 'Lihat semua riwayat'}
                                 <ArrowRight className="size-3" />
                             </button>
                         </div>
 
                         <div className="mt-3 divide-y divide-border/70 rounded-[12px] border border-border">
-                            {tickets.map((ticket) => (
-                                <button key={ticket.id} type="button" className="flex w-full items-start gap-3 px-4 py-3.5 text-left hover:bg-secondary/30">
+                            {visible.map((ticket) => (
+                                <button key={ticket.id} type="button" onClick={() => setActive(ticket)} className="flex w-full items-start gap-3 px-4 py-3.5 text-left hover:bg-secondary/30">
                                     <div className="min-w-0 flex-1">
                                         <p className="flex flex-wrap items-center gap-2 text-[8.5px] text-muted-foreground">
-                                            <span className="font-mono">{ticket.id}</span>
+                                            <span className="font-mono">{ticket.reference}</span>
                                             <span>·</span>
                                             <span>{ticket.category}</span>
                                         </p>
-                                        <p className="mt-1 text-[12px] font-medium leading-tight">{ticket.title}</p>
+                                        <p className="mt-1 text-[12px] font-medium leading-tight">{ticket.subject}</p>
                                         <p className="mt-1 flex items-center gap-1 text-[8.5px] text-muted-foreground">
                                             <Clock className="size-2.5" />
-                                            {ticket.meta}
+                                            {ticket.user} · {ticket.created_at}
                                         </p>
                                     </div>
-                                    <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[8.5px] font-medium', ticket.tone)}>{ticket.status}</span>
+                                    <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[8.5px] font-medium', statusTone[ticket.status])}>{statusLabel[ticket.status] ?? ticket.status}</span>
                                     <ChevronRight className="mt-1 size-3.5 shrink-0 text-muted-foreground" />
                                 </button>
                             ))}
+                            {visible.length === 0 && <p className="px-4 py-8 text-center text-[11px] text-muted-foreground">Tidak ada tiket aktif. Mulai chat atau buat tiket baru.</p>}
                         </div>
 
                         <div className="mt-4 flex items-center gap-3 rounded-[12px] bg-[#f4f2f6] p-3">
@@ -119,35 +227,28 @@ export default function AdminHelp({ channels }: { channels: { title: string; des
                                 <p className="text-[11px] font-medium">Sarah Kirana</p>
                                 <p className="text-[9.5px] text-muted-foreground">Account Technical Partner · Lumara Jakarta</p>
                             </div>
-                            <button type="button" onClick={() => toast.info('Menghubungi partner teknis...')} className="rounded-full bg-white px-3 py-1.5 text-[9.5px] font-medium">
+                            <a href="mailto:sarah.kirana@lumara.ai" className="rounded-full bg-white px-3 py-1.5 text-[9.5px] font-medium">
                                 Hubungi Personal
-                            </button>
+                            </a>
                         </div>
                     </div>
 
                     <div>
                         <div className="flex items-center justify-between">
                             <h2 className="text-[15px] font-semibold tracking-[-0.02em]">Pertanyaan Umum</h2>
-                            <button type="button" className="text-[9.5px] text-[#5b3fc9]">Dokumentasi Lengkap</button>
+                            <Link href="/admin/dokumentasi" className="text-[9.5px] text-[#5b3fc9]">
+                                Dokumentasi Lengkap
+                            </Link>
                         </div>
 
                         <div className="mt-3 divide-y divide-border/70">
                             {faqs.map((faq, index) => (
-                                <div key={faq} className="py-2.5">
-                                    <button
-                                        type="button"
-                                        onClick={() => setOpenFaq(openFaq === index ? -1 : index)}
-                                        className="flex w-full items-start justify-between gap-2 text-left"
-                                    >
-                                        <span className="text-[10.5px] font-medium leading-4">{faq}</span>
+                                <div key={faq.question} className="py-2.5">
+                                    <button type="button" onClick={() => setOpenFaq(openFaq === index ? -1 : index)} className="flex w-full items-start justify-between gap-2 text-left">
+                                        <span className="text-[10.5px] font-medium leading-4">{faq.question}</span>
                                         <ChevronDown className={cn('mt-0.5 size-3 shrink-0 text-muted-foreground transition', openFaq === index && 'rotate-180')} />
                                     </button>
-                                    {openFaq === index && (
-                                        <p className="mt-1.5 text-[9.5px] leading-4 text-muted-foreground">
-                                            Anda dapat mengajukan permohonan penambahan pagu langsung melalui menu Penagihan atau menghubungi Account Manager untuk
-                                            upgrade SLA dan penyesuaian limit tanpa jeda layanan.
-                                        </p>
-                                    )}
+                                    {openFaq === index && <p className="mt-1.5 text-[9.5px] leading-4 text-muted-foreground">{faq.answer}</p>}
                                 </div>
                             ))}
                         </div>
@@ -178,13 +279,123 @@ export default function AdminHelp({ channels }: { channels: { title: string; des
                             </div>
                         </div>
 
-                        <button type="button" className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-full border border-border py-2 text-[9.5px] font-medium">
+                        <a
+                            href="/up"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-full border border-border py-2 text-[9.5px] font-medium"
+                        >
                             Buka pusat status layanan
                             <ArrowUpRight className="size-3" />
-                        </button>
+                        </a>
                     </div>
                 </div>
             </div>
+
+            {createOpen && (
+                <Modal title="Buat tiket dukungan" onClose={() => setCreateOpen(false)}>
+                    <div className="space-y-3">
+                        <label className="block text-[10px] font-medium">
+                            Kategori
+                            <select
+                                value={createCategory}
+                                onChange={(event) => setCreateCategory(event.target.value)}
+                                className="mt-1 h-9 w-full rounded-[8px] border border-border bg-card px-3 text-[11px] font-normal outline-none"
+                            >
+                                {categories.map((category) => (
+                                    <option key={category} value={category}>
+                                        {category}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                        <label className="block text-[10px] font-medium">
+                            Subjek
+                            <input
+                                value={subject}
+                                onChange={(event) => setSubject(event.target.value)}
+                                placeholder="Ringkas masalah Anda"
+                                className="mt-1 h-9 w-full rounded-[8px] border border-border bg-card px-3 text-[11px] font-normal outline-none"
+                            />
+                        </label>
+                        <label className="block text-[10px] font-medium">
+                            Detail
+                            <textarea
+                                value={body}
+                                onChange={(event) => setBody(event.target.value)}
+                                placeholder="Ceritakan kronologi, endpoint, dan dampaknya"
+                                rows={4}
+                                className="mt-1 w-full rounded-[8px] border border-border bg-card px-3 py-2 text-[11px] font-normal outline-none"
+                            />
+                        </label>
+                        {createCategory === 'Konsultasi Dedicated SLA' && (
+                            <label className="block text-[10px] font-medium">
+                                Jadwal yang diinginkan
+                                <input
+                                    type="datetime-local"
+                                    value={schedule}
+                                    onChange={(event) => setSchedule(event.target.value)}
+                                    className="mt-1 h-9 w-full rounded-[8px] border border-border bg-card px-3 text-[11px] font-normal outline-none"
+                                />
+                            </label>
+                        )}
+                        <button
+                            type="button"
+                            disabled={busy || subject.trim() === '' || body.trim().length < 10}
+                            onClick={() => void createTicket()}
+                            className="w-full rounded-full bg-ink py-2.5 text-[11.5px] font-medium text-white disabled:opacity-50 dark:bg-white dark:text-ink"
+                        >
+                            {busy ? 'Mengirim...' : 'Kirim tiket'}
+                        </button>
+                    </div>
+                </Modal>
+            )}
+
+            {active && (
+                <Modal title={`${active.reference} · ${active.category}`} onClose={() => setActive(null)}>
+                    <p className="text-[12px] font-semibold leading-tight">{active.subject}</p>
+                    <p className="mt-1 text-[9.5px] text-muted-foreground">
+                        {active.user} · {active.created_at}
+                    </p>
+                    <p className="mt-3 whitespace-pre-line rounded-[8px] bg-secondary/60 p-3 text-[10.5px] leading-5 text-[#4b4b56]">{active.body}</p>
+                    <div className="mt-3 flex items-center gap-2">
+                        <span className={cn('rounded-full px-2 py-0.5 text-[8.5px] font-medium', statusTone[active.status])}>{statusLabel[active.status] ?? active.status}</span>
+                        <div className="ml-auto flex gap-2">
+                            {active.status !== 'selesai' && (
+                                <button type="button" onClick={() => void updateStatus(active, 'selesai')} className="rounded-full bg-[#e3f4ea] px-3 py-1.5 text-[10px] font-medium text-[#2f9e63]">
+                                    Tandai selesai
+                                </button>
+                            )}
+                            {active.status === 'terbuka' && (
+                                <button type="button" onClick={() => void updateStatus(active, 'diproses')} className="rounded-full bg-[#efe9fd] px-3 py-1.5 text-[10px] font-medium text-[#5b3fc9]">
+                                    Proses
+                                </button>
+                            )}
+                            {active.status === 'selesai' && (
+                                <button type="button" onClick={() => void updateStatus(active, 'terbuka')} className="rounded-full border border-border px-3 py-1.5 text-[10px] font-medium">
+                                    Buka kembali
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                </Modal>
+            )}
         </>
+    );
+}
+
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+    return (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" onClick={onClose}>
+            <div className="w-full max-w-md rounded-[18px] bg-card p-5 shadow-xl" onClick={(event) => event.stopPropagation()}>
+                <div className="flex items-start justify-between gap-3">
+                    <p className="text-[13px] font-semibold">{title}</p>
+                    <button type="button" onClick={onClose} aria-label="Tutup">
+                        <X className="size-3.5 text-muted-foreground" />
+                    </button>
+                </div>
+                <div className="mt-4">{children}</div>
+            </div>
+        </div>
     );
 }

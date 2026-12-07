@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\AutomationRule;
+use App\Services\AdminAudit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
@@ -12,6 +13,8 @@ use Inertia\Response;
 
 class AutomationController extends Controller
 {
+    public function __construct(private readonly AdminAudit $audit) {}
+
     public function index(): Response
     {
         return Inertia::render('admin/automation', [
@@ -54,6 +57,8 @@ class AutomationController extends Controller
             'status' => $data['status'] ?? AutomationRule::STATUS_ACTIVE,
         ]);
 
+        $this->audit->record($request->user(), 'otomasi.dibuat', "Membuat aturan otomasi {$rule->name}.", $rule);
+
         return response()->json(['rule' => ['id' => $rule->id, 'name' => $rule->name]]);
     }
 
@@ -67,17 +72,21 @@ class AutomationController extends Controller
 
         $rule->update($data);
 
+        $this->audit->record($request->user(), 'otomasi.diperbarui', "Memperbarui aturan otomasi {$rule->name}.", $rule);
+
         return response()->json(['ok' => true, 'status' => $rule->status]);
     }
 
-    public function destroy(AutomationRule $rule): JsonResponse
+    public function destroy(Request $request, AutomationRule $rule): JsonResponse
     {
+        $this->audit->record($request->user(), 'otomasi.dihapus', "Menghapus aturan otomasi {$rule->name}.", $rule);
+
         $rule->delete();
 
         return response()->json(['deleted' => true]);
     }
 
-    public function run(AutomationRule $rule): JsonResponse
+    public function run(Request $request, AutomationRule $rule): JsonResponse
     {
         $action = AutomationRule::ACTIONS[$rule->action] ?? null;
 
@@ -88,6 +97,8 @@ class AutomationController extends Controller
         Artisan::call($action['command']);
 
         $rule->update(['runs' => $rule->runs + 1, 'last_run_at' => now()]);
+
+        $this->audit->record($request->user(), 'otomasi.dijalankan', "Menjalankan aturan otomasi {$rule->name}.", $rule);
 
         return response()->json([
             'ok' => true,

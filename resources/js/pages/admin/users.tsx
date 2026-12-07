@@ -1,6 +1,22 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { ArrowLeftRight, BadgeCheck, Briefcase, ChevronDown, ChevronLeft, ChevronRight, Landmark, Plus, Search, ShieldBan, SquareDashedMousePointer, UserPlus, UserRoundCheck, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import {
+    ArrowLeftRight,
+    BadgeCheck,
+    Briefcase,
+    Check,
+    ChevronDown,
+    ChevronLeft,
+    ChevronRight,
+    Landmark,
+    Plus,
+    Search,
+    ShieldBan,
+    SquareDashedMousePointer,
+    UserPlus,
+    UserRoundCheck,
+    X,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { formatNumber, initials } from '@/lib/format';
@@ -11,53 +27,117 @@ type Row = {
     name: string;
     email: string;
     role: 'admin' | 'user';
+    is_active: boolean;
+    workspace_tag: string | null;
     plan: string;
+    plan_slug: string;
+    token_limit: number;
     tokens: number;
+    percent: number;
+    usage: { date: string; tokens: number }[];
+    renews_at: string | null;
     joined_at: string | null;
     last_active_at: string | null;
 };
 
 type Paginated = { data: Row[]; current_page: number; last_page: number; prev_page_url: string | null; next_page_url: string | null; total: number };
+type Plan = { id: number; name: string; slug: string; token_limit: number; price_monthly: number };
+type Filters = { q?: string; plan?: string; status?: string };
 
-export default function AdminUsers({
-    users,
-    filters,
-    plans,
-}: {
-    users: Paginated;
-    filters: { q?: string };
-    plans: { id: number; name: string; slug: string }[];
-}) {
+export default function AdminUsers({ users, filters, plans }: { users: Paginated; filters: Filters; plans: Plan[] }) {
     const [q, setQ] = useState(filters.q ?? '');
     const [rows, setRows] = useState(users.data);
     const [selected, setSelected] = useState<number[]>([]);
     const [activeId, setActiveId] = useState<number | null>(users.data[0]?.id ?? null);
-    const [planFilter, setPlanFilter] = useState('all');
+    const [createOpen, setCreateOpen] = useState(false);
+    const [bulkAction, setBulkAction] = useState<'plan' | 'tag' | null>(null);
+    const [bulkPlanId, setBulkPlanId] = useState(plans[0]?.id ?? 0);
+    const [bulkTag, setBulkTag] = useState('');
+    const [temporary, setTemporary] = useState<{ email: string; password: string } | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [form, setForm] = useState({ name: '', email: '', role: 'user', plan_id: plans[0]?.id ?? 0, password: '' });
+
+    useEffect(() => {
+        setRows(users.data);
+        setActiveId((current) => (current !== null && users.data.some((row) => row.id === current) ? current : (users.data[0]?.id ?? null)));
+    }, [users.data]);
 
     const active = useMemo(() => rows.find((row) => row.id === activeId) ?? null, [rows, activeId]);
+
+    const apply = (payload: Record<string, string>) => {
+        router.get('/admin/pengguna', { ...filters, ...payload }, { preserveState: true, preserveScroll: true });
+    };
 
     const update = async (user: Row, payload: Record<string, unknown>) => {
         try {
             await api.patch(`/admin/pengguna/${user.id}`, payload);
-            setRows((current) =>
-                current.map((item) =>
-                    item.id === user.id
-                        ? {
-                            ...item,
-                            ...(payload.role ? { role: payload.role as 'admin' | 'user' } : {}),
-                            ...(payload.plan_id ? { plan: plans.find((plan) => plan.id === payload.plan_id)?.name ?? item.plan } : {}),
-                        }
-                        : item,
-                ),
-            );
             toast.success('Pengguna diperbarui.');
-        } catch {
-            toast.error('Gagal memperbarui pengguna.');
+            router.reload({ only: ['users'] });
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Gagal memperbarui pengguna.');
         }
+    };
+
+    const toggleActive = async (user: Row) => {
+        await update(user, { is_active: !user.is_active });
     };
 
     const toggle = (id: number) => {
         setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+    };
+
+    const runBulk = async (payload: Record<string, unknown>) => {
+        if (selected.length === 0) {
+            return;
+        }
+
+        setBusy(true);
+
+        try {
+            const result = await api.patch<{ updated: number }>('/admin/pengguna/bulk', { ids: selected, ...payload });
+            toast.success(`${result.updated} pengguna diperbarui.`);
+            setSelected([]);
+            setBulkAction(null);
+            router.reload({ only: ['users'] });
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Tindakan massal gagal.');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const create = async () => {
+        setBusy(true);
+
+        try {
+            const result = await api.post<{ user: { email: string }; temporary_password: string | null }>('/admin/pengguna', {
+                name: form.name,
+                email: form.email,
+                role: form.role,
+                plan_id: form.plan_id,
+                password: form.password === '' ? null : form.password,
+            });
+            setCreateOpen(false);
+            setTemporary(result.temporary_password ? { email: result.user.email, password: result.temporary_password } : null);
+            setForm({ name: '', email: '', role: 'user', plan_id: plans[0]?.id ?? 0, password: '' });
+            toast.success('Pengguna baru ditambahkan.');
+            router.reload({ only: ['users'] });
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Gagal menambahkan pengguna.');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const usagePath = (row: Row) => {
+        if (row.usage.length === 0) {
+            return 'M0 60 L300 60';
+        }
+
+        const max = Math.max(1, ...row.usage.map((point) => point.tokens));
+        const step = row.usage.length > 1 ? 300 / (row.usage.length - 1) : 300;
+
+        return row.usage.map((point, index) => `${index === 0 ? 'M' : 'L'}${index * step} ${72 - (point.tokens / max) * 56}`).join(' ');
     };
 
     return (
@@ -78,7 +158,7 @@ export default function AdminUsers({
                     </div>
                     <button
                         type="button"
-                        onClick={() => toast.info('Formulir undang pengguna tersedia setelah konfigurasi email aktif.')}
+                        onClick={() => setCreateOpen(true)}
                         className="inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-2.5 text-[11.5px] font-medium text-white dark:bg-white dark:text-ink"
                     >
                         <UserPlus className="size-3.5" />
@@ -90,7 +170,7 @@ export default function AdminUsers({
                     <form
                         onSubmit={(event) => {
                             event.preventDefault();
-                            router.get('/admin/pengguna', { q }, { preserveState: true });
+                            apply({ q });
                         }}
                         className="relative min-w-[260px] flex-1"
                     >
@@ -98,17 +178,17 @@ export default function AdminUsers({
                         <input
                             value={q}
                             onChange={(event) => setQ(event.target.value)}
-                            placeholder="Cari nama, email, atau workspace..."
+                            placeholder="Cari nama, email, atau penanda workspace..."
                             className="h-10 w-full rounded-full border border-border bg-card pl-10 pr-4 text-[11.5px] outline-none focus:border-violet/40"
                         />
                     </form>
                     <div className="relative">
                         <select
-                            value={planFilter}
-                            onChange={(event) => setPlanFilter(event.target.value)}
+                            value={filters.plan ?? ''}
+                            onChange={(event) => apply({ plan: event.target.value })}
                             className="h-10 appearance-none rounded-full border border-border bg-card pl-4 pr-9 text-[11.5px] outline-none"
                         >
-                            <option value="all">Semua Paket: Gratis, Pro, Enterprise</option>
+                            <option value="">Semua Paket</option>
                             {plans.map((plan) => (
                                 <option key={plan.id} value={plan.slug}>
                                     {plan.name}
@@ -117,7 +197,26 @@ export default function AdminUsers({
                         </select>
                         <ChevronDown className="pointer-events-none absolute right-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                     </div>
-                    <button type="button" onClick={() => setQ('')} className="text-[11.5px] text-muted-foreground hover:text-foreground">
+                    <div className="relative">
+                        <select
+                            value={filters.status ?? ''}
+                            onChange={(event) => apply({ status: event.target.value })}
+                            className="h-10 appearance-none rounded-full border border-border bg-card pl-4 pr-9 text-[11.5px] outline-none"
+                        >
+                            <option value="">Semua Status</option>
+                            <option value="active">Aktif</option>
+                            <option value="inactive">Nonaktif</option>
+                        </select>
+                        <ChevronDown className="pointer-events-none absolute right-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setQ('');
+                            router.get('/admin/pengguna', {}, { preserveState: true });
+                        }}
+                        className="text-[11.5px] text-muted-foreground hover:text-foreground"
+                    >
                         Reset
                     </button>
                 </div>
@@ -129,23 +228,24 @@ export default function AdminUsers({
                             Pengguna Dipilih
                         </span>
                         <span className="h-4 w-px bg-white/20" />
-                        <button type="button" onClick={() => toast.info('Pilih paket dari panel detail pengguna.')} className="inline-flex items-center gap-1.5 text-[11px] text-white/80 hover:text-white">
+                        <button type="button" onClick={() => setBulkAction('plan')} className="inline-flex items-center gap-1.5 text-[11px] text-white/80 hover:text-white">
                             <ArrowLeftRight className="size-3.5" />
                             Ubah Paket
                         </button>
-                        <button type="button" onClick={() => toast.success('Penanda workspace diperbarui.')} className="inline-flex items-center gap-1.5 text-[11px] text-white/80 hover:text-white">
+                        <button type="button" onClick={() => setBulkAction('tag')} className="inline-flex items-center gap-1.5 text-[11px] text-white/80 hover:text-white">
                             <SquareDashedMousePointer className="size-3.5" />
                             Tandai Workspace
                         </button>
-                        <button type="button" onClick={() => toast.info('Nonaktifkan pengguna memerlukan konfirmasi email.')} className="ml-auto inline-flex items-center gap-1.5 text-[11px] text-[#ff8a80] hover:text-[#ffb3ab]">
+                        <button
+                            type="button"
+                            onClick={() => void runBulk({ action: 'deactivate' })}
+                            disabled={busy}
+                            className="ml-auto inline-flex items-center gap-1.5 text-[11px] text-[#ff8a80] hover:text-[#ffb3ab] disabled:opacity-50"
+                        >
                             <ShieldBan className="size-3.5" />
                             Nonaktifkan Terpilih
                         </button>
-                        <button
-                            type="button"
-                            onClick={() => setSelected([])}
-                            className="rounded-full bg-white/10 px-3 py-1 text-[10.5px] text-white/80 hover:bg-white/15"
-                        >
+                        <button type="button" onClick={() => setSelected([])} className="rounded-full bg-white/10 px-3 py-1 text-[10.5px] text-white/80 hover:bg-white/15">
                             Batal
                         </button>
                     </div>
@@ -156,9 +256,7 @@ export default function AdminUsers({
                         <div className="flex flex-wrap items-start justify-between gap-2">
                             <div>
                                 <h2 className="text-[16px] font-semibold tracking-[-0.02em]">Daftar Pengguna Terdaftar</h2>
-                                <p className="mt-0.5 max-w-[240px] text-[10.5px] leading-4 text-muted-foreground">
-                                    Menampilkan seluruh pengguna aktif &amp; lisensi yang terpasang
-                                </p>
+                                <p className="mt-0.5 max-w-[260px] text-[10.5px] leading-4 text-muted-foreground">Menampilkan seluruh pengguna aktif &amp; lisensi yang terpasang</p>
                             </div>
                             <span className="rounded-full bg-secondary px-2.5 py-1 text-[9.5px] text-muted-foreground">{formatNumber(users.total)} Total Akun</span>
                         </div>
@@ -169,6 +267,7 @@ export default function AdminUsers({
                                     <th className="w-8 pb-2.5" />
                                     <th className="pb-2.5">Nama &amp; Avatar</th>
                                     <th className="pb-2.5">Email</th>
+                                    <th className="pb-2.5 text-right">Status</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -176,10 +275,7 @@ export default function AdminUsers({
                                     <tr
                                         key={user.id}
                                         onClick={() => setActiveId(user.id)}
-                                        className={cn(
-                                            'cursor-pointer border-t border-border/70 text-[11.5px] transition',
-                                            activeId === user.id ? 'bg-[#f7f6f9]' : 'hover:bg-secondary/40',
-                                        )}
+                                        className={cn('cursor-pointer border-t border-border/70 text-[11.5px] transition', activeId === user.id ? 'bg-[#f7f6f9]' : 'hover:bg-secondary/40')}
                                     >
                                         <td className="py-3 pl-1">
                                             <input
@@ -192,25 +288,31 @@ export default function AdminUsers({
                                         </td>
                                         <td className="py-3">
                                             <div className="flex items-center gap-2.5">
-                                                <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[#dcd5fb] text-[10px] font-semibold text-[#4b2fb5]">
-                                                    {initials(user.name)}
-                                                </span>
+                                                <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[#dcd5fb] text-[10px] font-semibold text-[#4b2fb5]">{initials(user.name)}</span>
                                                 <div className="leading-tight">
                                                     <p className="flex items-center gap-1 font-medium">
                                                         {user.name}
                                                         {user.role === 'admin' && <BadgeCheck className="size-3 text-[#7c5cff]" />}
                                                     </p>
-                                                    <p className="text-[9.5px] text-muted-foreground">{user.role === 'admin' ? 'Admin Utama' : 'Kreator'}</p>
+                                                    <p className="text-[9.5px] text-muted-foreground">
+                                                        {user.role === 'admin' ? 'Admin Utama' : 'Kreator'}
+                                                        {user.workspace_tag ? ` · ${user.workspace_tag}` : ''}
+                                                    </p>
                                                 </div>
                                             </div>
                                         </td>
                                         <td className="py-3 text-[11px] text-muted-foreground">{user.email}</td>
+                                        <td className="py-3 text-right">
+                                            <span className={cn('rounded-full px-2 py-0.5 text-[9px] font-medium', user.is_active ? 'bg-[#e3f4ea] text-[#2f9e63]' : 'bg-[#fdeaea] text-[#c2413a]')}>
+                                                {user.is_active ? 'Aktif' : 'Nonaktif'}
+                                            </span>
+                                        </td>
                                     </tr>
                                 ))}
                                 {rows.length === 0 && (
                                     <tr>
-                                        <td colSpan={3} className="py-10 text-center text-[11px] text-muted-foreground">
-                                            Tidak ada pengguna yang cocok dengan pencarian.
+                                        <td colSpan={4} className="py-10 text-center text-[11px] text-muted-foreground">
+                                            Tidak ada pengguna yang cocok dengan filter ini.
                                         </td>
                                     </tr>
                                 )}
@@ -232,13 +334,7 @@ export default function AdminUsers({
                                     </span>
                                 )}
                                 {Array.from({ length: Math.min(users.last_page, 4) }).map((_, index) => (
-                                    <span
-                                        key={index}
-                                        className={cn(
-                                            'grid size-6 place-items-center rounded-full',
-                                            users.current_page === index + 1 ? 'bg-ink text-white dark:bg-white dark:text-ink' : '',
-                                        )}
-                                    >
+                                    <span key={index} className={cn('grid size-6 place-items-center rounded-full', users.current_page === index + 1 ? 'bg-ink text-white dark:bg-white dark:text-ink' : '')}>
                                         {index + 1}
                                     </span>
                                 ))}
@@ -259,14 +355,11 @@ export default function AdminUsers({
                     {active ? (
                         <div className="rounded-[16px] border border-border bg-card p-5">
                             <div className="flex items-start gap-3">
-                                <span className="grid size-12 shrink-0 place-items-center rounded-full bg-[#7c5cff] text-[15px] font-semibold text-white">
-                                    {initials(active.name)}
-                                </span>
+                                <span className="grid size-12 shrink-0 place-items-center rounded-full bg-[#7c5cff] text-[15px] font-semibold text-white">{initials(active.name)}</span>
                                 <div className="min-w-0 flex-1">
                                     <p className="flex items-center gap-1.5 text-[16px] font-semibold tracking-[-0.02em]">
                                         {active.name}
-                                        <BadgeCheck className="size-3.5 text-[#7c5cff]" />
-                                        <BadgeCheck className="size-3.5 text-[#4c8dfa]" />
+                                        {active.role === 'admin' && <BadgeCheck className="size-3.5 text-[#7c5cff]" />}
                                     </p>
                                     <p className="mt-0.5 text-[10.5px] text-muted-foreground">
                                         {active.role === 'admin' ? 'Admin Utama' : 'Kreator'} · {active.email}
@@ -284,9 +377,9 @@ export default function AdminUsers({
                                 </div>
                                 <div className="rounded-[10px] bg-secondary/60 px-3 py-2">
                                     <p className="text-[9px] text-muted-foreground">Status Akses</p>
-                                    <p className="mt-0.5 flex items-center gap-1 text-[11px] font-medium text-[#2f9e63]">
-                                        <span className="size-1.5 rounded-full bg-[#4cb47e]" />
-                                        Aktif {active.last_active_at ?? 'baru saja'}
+                                    <p className={cn('mt-0.5 flex items-center gap-1 text-[11px] font-medium', active.is_active ? 'text-[#2f9e63]' : 'text-[#c2413a]')}>
+                                        <span className={cn('size-1.5 rounded-full', active.is_active ? 'bg-[#4cb47e]' : 'bg-[#e8553f]')} />
+                                        {active.is_active ? `Aktif ${active.last_active_at ?? 'baru saja'}` : 'Nonaktif'}
                                     </p>
                                 </div>
                             </div>
@@ -294,7 +387,7 @@ export default function AdminUsers({
                             <div className="mt-4 rounded-[12px] bg-[#f7f6f9] p-3.5">
                                 <div className="flex items-center justify-between">
                                     <p className="text-[10.5px] font-medium">Pemakaian Kuota (30 Hari)</p>
-                                    <p className="text-[9.5px] font-medium text-[#5b3fc9]">68,0% Kuota</p>
+                                    <p className="text-[9.5px] font-medium text-[#5b3fc9]">{active.percent}% Kuota</p>
                                 </div>
                                 <svg viewBox="0 0 300 80" className="mt-2 w-full" preserveAspectRatio="none">
                                     <defs>
@@ -303,12 +396,14 @@ export default function AdminUsers({
                                             <stop offset="100%" stopColor="#7c5cff" stopOpacity="0" />
                                         </linearGradient>
                                     </defs>
-                                    <path d="M0 62 C30 60 45 52 70 54 C95 56 110 34 140 38 C170 42 185 30 215 24 C245 18 265 14 300 12 L300 80 L0 80 Z" fill="url(#usageFill)" />
-                                    <path d="M0 62 C30 60 45 52 70 54 C95 56 110 34 140 38 C170 42 185 30 215 24 C245 18 265 14 300 12" stroke="#7c5cff" strokeWidth="2" fill="none" />
+                                    <path d={`${usagePath(active)} L300 80 L0 80 Z`} fill="url(#usageFill)" />
+                                    <path d={usagePath(active)} stroke="#7c5cff" strokeWidth="2" fill="none" />
                                 </svg>
                                 <div className="mt-1 flex items-center justify-between text-[9.5px]">
-                                    <span className="text-muted-foreground">{formatNumber(active.tokens)} Token</span>
-                                    <span className="font-medium text-[#2f9e63]">Normal / SLA Terpenuhi</span>
+                                    <span className="text-muted-foreground">
+                                        {formatNumber(active.tokens)} / {formatNumber(active.token_limit)} Token
+                                    </span>
+                                    <span className="font-medium text-[#2f9e63]">{active.percent < 90 ? 'Normal / SLA Terpenuhi' : 'Mendekati Batas'}</span>
                                 </div>
                             </div>
 
@@ -318,7 +413,7 @@ export default function AdminUsers({
                                 </span>
                                 <div className="min-w-0 flex-1 leading-tight">
                                     <p className="text-[11px] font-medium">{active.plan} Custom SLA</p>
-                                    <p className="text-[9.5px] text-muted-foreground">Tahunan, diperbarui 01 Jan 2026</p>
+                                    <p className="text-[9.5px] text-muted-foreground">{active.renews_at ? `Diperbarui ${active.renews_at}` : 'Tahunan'}</p>
                                 </div>
                                 <ChevronRight className="size-3.5 text-muted-foreground" />
                             </div>
@@ -346,17 +441,31 @@ export default function AdminUsers({
                                 <select
                                     value={active.role}
                                     onChange={(event) => void update(active, { role: event.target.value })}
-                                    className="h-10 w-full appearance-none rounded-full border border-[#f0c9c6] bg-white pl-3 pr-9 text-[11.5px] font-medium text-[#c2413a] outline-none dark:bg-transparent"
+                                    className="h-10 w-full appearance-none rounded-full border border-border bg-card pl-9 pr-9 text-[11.5px] font-medium outline-none"
                                 >
                                     <option value="user">Peran: Kreator</option>
                                     <option value="admin">Peran: Admin</option>
                                 </select>
-                                <UserRoundCheck className="pointer-events-none absolute left-3.5 top-1/2 size-3.5 -translate-y-1/2 text-[#c2413a]" />
-                                <ChevronDown className="pointer-events-none absolute right-3.5 top-1/2 size-3.5 -translate-y-1/2 text-[#c2413a]" />
+                                <UserRoundCheck className="pointer-events-none absolute left-3.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                                <ChevronDown className="pointer-events-none absolute right-3.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                             </div>
 
+                            <button
+                                type="button"
+                                onClick={() => void toggleActive(active)}
+                                className={cn(
+                                    'mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-full border px-3 py-2.5 text-[11.5px] font-medium',
+                                    active.is_active ? 'border-[#f0c9c6] text-[#c2413a]' : 'border-[#cfe8da] bg-[#f2fbf6] text-[#2f9e63]',
+                                )}
+                            >
+                                {active.is_active ? <ShieldBan className="size-3.5" /> : <Check className="size-3.5" />}
+                                {active.is_active ? 'Nonaktifkan pengguna' : 'Aktifkan pengguna'}
+                            </button>
+
                             <p className="mt-2 text-center text-[9px] leading-4 text-muted-foreground">
-                                Menonaktifkan {active.name}? Pengguna tidak bisa masuk sampai diaktifkan kembali.
+                                {active.is_active
+                                    ? `Menonaktifkan ${active.name} akan mengeluarkan sesi aktif dan memblokir login.`
+                                    : `${active.name} tidak bisa masuk sampai diaktifkan kembali.`}
                             </p>
                         </div>
                     ) : (
@@ -370,6 +479,152 @@ export default function AdminUsers({
                     )}
                 </div>
             </div>
+
+            {createOpen && (
+                <Modal title="Tambah pengguna baru" onClose={() => setCreateOpen(false)}>
+                    <div className="space-y-3">
+                        <Field label="Nama">
+                            <input
+                                value={form.name}
+                                onChange={(event) => setForm({ ...form, name: event.target.value })}
+                                className="h-9 w-full rounded-[8px] border border-border bg-card px-3 text-[11px] outline-none"
+                                placeholder="Nama pengguna"
+                            />
+                        </Field>
+                        <Field label="Email">
+                            <input
+                                type="email"
+                                value={form.email}
+                                onChange={(event) => setForm({ ...form, email: event.target.value })}
+                                className="h-9 w-full rounded-[8px] border border-border bg-card px-3 text-[11px] outline-none"
+                                placeholder="nama@perusahaan.com"
+                            />
+                        </Field>
+                        <div className="grid grid-cols-2 gap-3">
+                            <Field label="Peran">
+                                <select
+                                    value={form.role}
+                                    onChange={(event) => setForm({ ...form, role: event.target.value })}
+                                    className="h-9 w-full rounded-[8px] border border-border bg-card px-3 text-[11px] outline-none"
+                                >
+                                    <option value="user">Kreator</option>
+                                    <option value="admin">Administrator</option>
+                                </select>
+                            </Field>
+                            <Field label="Paket">
+                                <select
+                                    value={form.plan_id}
+                                    onChange={(event) => setForm({ ...form, plan_id: Number(event.target.value) })}
+                                    className="h-9 w-full rounded-[8px] border border-border bg-card px-3 text-[11px] outline-none"
+                                >
+                                    {plans.map((plan) => (
+                                        <option key={plan.id} value={plan.id}>
+                                            {plan.name}
+                                        </option>
+                                    ))}
+                                </select>
+                            </Field>
+                        </div>
+                        <Field label="Kata sandi (kosongkan untuk dibuat otomatis)">
+                            <input
+                                type="text"
+                                value={form.password}
+                                onChange={(event) => setForm({ ...form, password: event.target.value })}
+                                className="h-9 w-full rounded-[8px] border border-border bg-card px-3 text-[11px] outline-none"
+                                placeholder="Minimal 8 karakter"
+                            />
+                        </Field>
+                        <button
+                            type="button"
+                            disabled={busy || form.name.trim() === '' || form.email.trim() === ''}
+                            onClick={() => void create()}
+                            className="mt-2 w-full rounded-full bg-ink py-2.5 text-[11.5px] font-medium text-white disabled:opacity-50 dark:bg-white dark:text-ink"
+                        >
+                            {busy ? 'Menyimpan...' : 'Simpan pengguna'}
+                        </button>
+                    </div>
+                </Modal>
+            )}
+
+            {bulkAction === 'plan' && (
+                <Modal title={`Ubah paket ${selected.length} pengguna`} onClose={() => setBulkAction(null)}>
+                    <select
+                        value={bulkPlanId}
+                        onChange={(event) => setBulkPlanId(Number(event.target.value))}
+                        className="h-10 w-full rounded-[8px] border border-border bg-card px-3 text-[11px] outline-none"
+                    >
+                        {plans.map((plan) => (
+                            <option key={plan.id} value={plan.id}>
+                                {plan.name}
+                            </option>
+                        ))}
+                    </select>
+                    <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void runBulk({ action: 'plan', plan_id: bulkPlanId })}
+                        className="mt-3 w-full rounded-full bg-ink py-2.5 text-[11.5px] font-medium text-white disabled:opacity-50 dark:bg-white dark:text-ink"
+                    >
+                        Terapkan paket
+                    </button>
+                </Modal>
+            )}
+
+            {bulkAction === 'tag' && (
+                <Modal title={`Tandai workspace ${selected.length} pengguna`} onClose={() => setBulkAction(null)}>
+                    <input
+                        value={bulkTag}
+                        onChange={(event) => setBulkTag(event.target.value)}
+                        placeholder="Contoh: Tim Kreatif Jakarta"
+                        className="h-10 w-full rounded-[8px] border border-border bg-card px-3 text-[11px] outline-none"
+                    />
+                    <button
+                        type="button"
+                        disabled={busy || bulkTag.trim() === ''}
+                        onClick={() => void runBulk({ action: 'tag', tag: bulkTag })}
+                        className="mt-3 w-full rounded-full bg-ink py-2.5 text-[11.5px] font-medium text-white disabled:opacity-50 dark:bg-white dark:text-ink"
+                    >
+                        Simpan penanda
+                    </button>
+                </Modal>
+            )}
+
+            {temporary && (
+                <Modal title="Akun berhasil dibuat" onClose={() => setTemporary(null)}>
+                    <p className="text-[11px] leading-5 text-muted-foreground">
+                        Bagikan kata sandi sementara ini kepada <span className="font-medium text-foreground">{temporary.email}</span>. Pengguna dapat menggantinya dari pengaturan keamanan.
+                    </p>
+                    <code className="mt-3 block rounded-[8px] bg-secondary px-3 py-2 font-mono text-[11px]">{temporary.password}</code>
+                    <button type="button" onClick={() => setTemporary(null)} className="mt-3 w-full rounded-full bg-ink py-2.5 text-[11.5px] font-medium text-white dark:bg-white dark:text-ink">
+                        Selesai
+                    </button>
+                </Modal>
+            )}
         </>
+    );
+}
+
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+    return (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" onClick={onClose}>
+            <div className="w-full max-w-sm rounded-[18px] bg-card p-5 shadow-xl" onClick={(event) => event.stopPropagation()}>
+                <div className="flex items-start justify-between gap-3">
+                    <p className="text-[13px] font-semibold">{title}</p>
+                    <button type="button" onClick={onClose} aria-label="Tutup">
+                        <X className="size-3.5 text-muted-foreground" />
+                    </button>
+                </div>
+                <div className="mt-4">{children}</div>
+            </div>
+        </div>
+    );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+    return (
+        <label className="block">
+            <span className="text-[10px] font-medium">{label}</span>
+            <div className="mt-1">{children}</div>
+        </label>
     );
 }

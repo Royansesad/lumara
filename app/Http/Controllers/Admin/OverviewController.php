@@ -15,6 +15,7 @@ use App\Services\QueueHealth;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -93,7 +94,7 @@ class OverviewController extends Controller
             ['label' => 'Queue worker', ...$queueHealth],
             ['label' => 'Realtime (Reverb)', 'ready' => filled(config('reverb.apps.apps.0.key') ?? null), 'detail' => 'driver: '.config('broadcasting.default')],
             ['label' => 'Penyimpanan', 'ready' => is_writable(storage_path('app')), 'detail' => 'storage/app'],
-            ['label' => 'Cache', 'ready' => true, 'detail' => 'driver: '.config('cache.default')],
+            ['label' => 'Cache', 'ready' => $this->cacheReady(), 'detail' => 'driver: '.config('cache.default')],
         ];
 
         $trend = collect(range(6, 0))->map(function (int $daysAgo): array {
@@ -142,6 +143,24 @@ class OverviewController extends Controller
                 'created_at' => $request->created_at?->diffForHumans(),
             ])->all(),
         ]);
+    }
+
+    /**
+     * Pastikan cache benar-benar bisa menulis dan membaca, bukan hanya terkonfigurasi.
+     */
+    private function cacheReady(): bool
+    {
+        $key = 'admin.readiness.'.now()->getTimestampMs();
+
+        try {
+            Cache::put($key, 'ok', 10);
+            $ready = Cache::get($key) === 'ok';
+            Cache::forget($key);
+
+            return $ready;
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     public function models(): Response

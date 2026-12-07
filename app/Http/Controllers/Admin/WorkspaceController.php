@@ -9,17 +9,19 @@ use App\Models\User;
 use App\Models\WorkspaceSetting;
 use App\Services\AdminAudit;
 use App\Services\UserProvisioner;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Password;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class WorkspaceController extends Controller
 {
     public function __construct(private readonly AdminAudit $audit) {}
 
-    public function index(): Response
+    public function index(Request $request): Response
     {
         RolePermission::ensureDefaults();
 
@@ -39,26 +41,100 @@ class WorkspaceController extends Controller
                 'can_delete' => $role->can_delete,
                 'is_locked' => $role->is_locked,
             ])->all(),
-            'users' => User::query()->latest()->limit(12)->get(['id', 'name', 'email', 'role', 'is_active']),
-            'activity' => AdminActivityLog::query()
-                ->with('user:id,name')
-                ->latest()
-                ->limit(6)
-                ->get()
-                ->map(fn (AdminActivityLog $log): array => [
+            'users' => User::query()->latest()->limit(12)->get(['id', 'name', 'email', 'role', 'is_active', 'workspace_tag']),
+            'activity' => $this->activityQuery($this->activityFilters($request))
+                ->paginate(10)
+                ->withQueryString()
+                ->through(fn (AdminActivityLog $log): array => [
                     'id' => $log->id,
                     'time' => $log->created_at?->format('d M Y, H:i'),
                     'user' => (string) data_get($log, 'user.name', 'Sistem'),
                     'action' => $log->description,
                     'module' => str($log->action)->before('.')->headline()->toString(),
-                ])
-                ->all(),
+                ]),
+            'activityFilters' => $this->activityFilters($request),
+            'activityModules' => $this->activityModules(),
             'settings' => [
                 'two_factor_required' => WorkspaceSetting::flag('two_factor_required'),
                 'owner_id' => $owner?->id,
                 'owner_name' => $owner?->name,
             ],
         ]);
+    }
+
+    public function exportActivity(Request $request): StreamedResponse
+    {
+        $filters = $this->activityFilters($request);
+        $logs = $this->activityQuery($filters)->limit(5000)->get();
+
+        return response()->streamDownload(function () use ($logs): void {
+            $handle = fopen('php://output', 'w');
+
+            if ($handle === false) {
+                return;
+            }
+
+            fwrite($handle, "\xEF\xBB\xBF");
+            fputcsv($handle, ['Waktu', 'Modul', 'Pengguna', 'Aktivitas']);
+
+            foreach ($logs as $log) {
+                fputcsv($handle, [
+                    $log->created_at?->format('d M Y H:i'),
+                    str($log->action)->before('.')->headline()->toString(),
+                    data_get($log, 'user.name', 'Sistem'),
+                    $log->description,
+                ]);
+            }
+
+            fclose($handle);
+        }, 'log-aktivitas-admin-'.now()->format('Y-m-d').'.csv', [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
+    }
+
+    /**
+     * @return array{q: string, module: string, range: int}
+     */
+    private function activityFilters(Request $request): array
+    {
+        $range = (int) $request->input('range', 0);
+
+        return [
+            'q' => $request->string('q')->toString(),
+            'module' => $request->string('module')->toString(),
+            'range' => in_array($range, [1, 7, 30, 90], true) ? $range : 0,
+        ];
+    }
+
+    /**
+     * @param  array{q: string, module: string, range: int}  $filters
+     * @return Builder<AdminActivityLog>
+     */
+    private function activityQuery(array $filters): Builder
+    {
+        return AdminActivityLog::query()
+            ->with('user:id,name')
+            ->when($filters['q'] !== '', fn (Builder $query) => $query->where(fn (Builder $inner) => $inner
+                ->where('description', 'like', '%'.$filters['q'].'%')
+                ->orWhereHas('user', fn (Builder $user) => $user->where('name', 'like', '%'.$filters['q'].'%'))))
+            ->when($filters['module'] !== '', fn (Builder $query) => $query->where('action', 'like', $filters['module'].'.%'))
+            ->when($filters['range'] > 0, fn (Builder $query) => $query->where('created_at', '>=', now()->subDays($filters['range'])))
+            ->latest();
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function activityModules(): array
+    {
+        return AdminActivityLog::query()
+            ->distinct()
+            ->pluck('action')
+            ->map(fn (string $action): string => str($action)->before('.')->toString())
+            ->unique()
+            ->sort()
+            ->values()
+            ->all();
     }
 
     public function updateRole(Request $request, RolePermission $role): JsonResponse
@@ -101,7 +177,7 @@ class WorkspaceController extends Controller
     {
         $data = $request->validate([
             'email' => ['required', 'email', 'max:120', 'unique:users,email'],
-            'role' => ['required', 'string', 'in:user,admin'],
+            'role' => ['required', 'string', 'in:'.implode(',', User::assignableRoles())],
             'name' => ['nullable', 'string', 'max:80'],
         ]);
 

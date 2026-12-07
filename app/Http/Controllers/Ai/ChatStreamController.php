@@ -15,6 +15,8 @@ use App\Services\Ai\Dto\Usage;
 use App\Services\Ai\HistorySelector;
 use App\Services\Ai\SystemPrompt;
 use App\Services\Ai\UsageRecorder;
+use App\Services\Moderation\Guardrail;
+use App\Services\Moderation\PromptRedactor;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -43,6 +45,37 @@ class ChatStreamController extends Controller
 
         $user = $request->user();
 
+        $message = trim((string) ($data['message'] ?? ''));
+        $apiTokenId = $request->attributes->get('apiToken')?->id;
+
+        // Guardrail berjalan sebelum kredensial provider diperiksa: prompt yang
+        // diblokir tidak boleh bergantung pada konfigurasi provider pengguna.
+        if ($message !== '' && config('moderation.preflight.enabled', true)) {
+            $violation = app(Guardrail::class)->scan($message);
+
+            if ($violation !== null) {
+                $usage->record(
+                    user: $user,
+                    providerId: null,
+                    preset: 'platform',
+                    modelSlug: $conversation->model_slug,
+                    tokensIn: 0,
+                    tokensOut: 0,
+                    cost: 0.0,
+                    kind: 'chat',
+                    status: 'blocked',
+                    error: $violation['reason'],
+                    promptExcerpt: app(PromptRedactor::class)->excerpt($message),
+                    guardrailSignal: $violation['signal'],
+                    apiTokenId: $apiTokenId,
+                );
+
+                return response()->json([
+                    'message' => 'Permintaan diblokir guardrail '.$violation['title'].'. Ubah prompt lalu coba lagi.',
+                ], 422);
+            }
+        }
+
         try {
             $credentials = $ai->credentialsFor($user);
             $client = $ai->clientFor($user);
@@ -51,10 +84,10 @@ class ChatStreamController extends Controller
             return response()->json(['message' => $exception->getMessage()], 422);
         }
 
-        if (filled($data['message'] ?? null)) {
+        if ($message !== '') {
             $conversation->messages()->create([
                 'role' => 'user',
-                'content' => trim((string) $data['message']),
+                'content' => $message,
             ]);
         }
 
@@ -90,7 +123,7 @@ class ChatStreamController extends Controller
 
         $conversationId = $conversation->id;
 
-        return response()->stream(function () use ($payload, $model, $candidates, $client, $conversationId, $credentials, $usage, $user, $dropped, $truncated, $temperature, $maxOutput): void {
+        return response()->stream(function () use ($payload, $model, $candidates, $client, $conversationId, $credentials, $usage, $user, $dropped, $truncated, $temperature, $maxOutput, $message, $apiTokenId): void {
             // Streaming token bisa jauh lebih lama dari max_execution_time default
             // (30 detik); tanpa ini respons terpotong di tengah.
             set_time_limit(0);
@@ -258,6 +291,8 @@ class ChatStreamController extends Controller
                     tokensOut: $tokensOut,
                     cost: app(AiManager::class)->costFor($usedModel, new Usage($tokensIn, $tokensOut)),
                     latencyMs: $latencyMs,
+                    promptExcerpt: app(PromptRedactor::class)->excerpt($message),
+                    apiTokenId: $apiTokenId,
                 );
 
                 GenerateConversationTitle::dispatch($conversation->id);

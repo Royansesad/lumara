@@ -253,15 +253,21 @@ const icons: Record<string, typeof Sparkles> = {
     'Referensi API': Terminal,
 };
 
-export default function AdminDocs({ sections, feedback }: { sections: { title: string; body: string }[]; feedback?: { helpful: number; not_helpful: number } }) {
+type Feedback = {
+    total: { helpful: number; not_helpful: number };
+    articles: Record<string, { helpful?: number; not_helpful?: number }>;
+};
+
+export default function AdminDocs({ feedback }: { feedback: Feedback }) {
     const [query, setQuery] = useState('');
     const [topic, setTopic] = useState(topics[0]);
     const [slug, setSlug] = useState(articles[0].slug);
-    const [votes, setVotes] = useState(feedback ?? { helpful: 0, not_helpful: 0 });
+    const [feedbackState, setFeedbackState] = useState(feedback);
     const [voted, setVoted] = useState<string | null>(null);
     const searchRef = useRef<HTMLInputElement>(null);
 
     const article = articles.find((item) => item.slug === slug) ?? articles[0];
+    const counts = feedbackState.articles[article.slug] ?? { helpful: 0, not_helpful: 0 };
     const topicArticles = articles.filter((item) => item.topic === topic);
     const matches = useMemo(() => {
         const term = query.trim().toLowerCase();
@@ -303,8 +309,8 @@ export default function AdminDocs({ sections, feedback }: { sections: { title: s
         }
 
         try {
-            const result = await api.post<{ feedback: { helpful: number; not_helpful: number } }>('/admin/dokumentasi/masukan', { slug: article.slug, value });
-            setVotes(result.feedback);
+            const result = await api.post<{ feedback: Feedback }>('/admin/dokumentasi/masukan', { slug: article.slug, value });
+            setFeedbackState(result.feedback);
             setVoted(article.slug);
             toast.success(value === 'helpful' ? 'Terima kasih atas masukannya.' : 'Masukan dicatat untuk perbaikan artikel.');
         } catch (error) {
@@ -475,22 +481,11 @@ export default function AdminDocs({ sections, feedback }: { sections: { title: s
                                 ))}
                             </div>
 
-                            {sections.length > 0 && article.slug === 'memulai-gateway' && (
-                                <div className="mt-5 rounded-[10px] border border-border/70 p-3">
-                                    <p className="text-[9px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">Catatan internal workspace</p>
-                                    {sections.map((section) => (
-                                        <p key={section.title} className="mt-1.5 text-[10px] leading-5 text-[#4b4b56]">
-                                            <span className="font-medium">{section.title}:</span> {section.body}
-                                        </p>
-                                    ))}
-                                </div>
-                            )}
-
                             <div className="mt-5 flex flex-wrap items-center gap-3 rounded-[12px] bg-[#f7f6f9] px-4 py-3">
                                 <div>
                                     <p className="text-[11px] font-medium">Apakah artikel ini membantu Anda?</p>
                                     <p className="text-[9px] text-muted-foreground">
-                                        {votes.helpful} membantu · {votes.not_helpful} tidak membantu
+                                        {counts.helpful ?? 0} membantu · {counts.not_helpful ?? 0} tidak membantu artikel ini
                                     </p>
                                 </div>
                                 <div className="ml-auto flex items-center gap-2">

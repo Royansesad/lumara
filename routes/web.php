@@ -11,6 +11,7 @@ use App\Http\Controllers\LibraryController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\PricingController;
 use App\Http\Controllers\ProjectController;
+use App\Http\Controllers\SupportInboxController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', LandingController::class)->name('home');
@@ -50,6 +51,11 @@ Route::middleware(['auth', 'verified'])->group(function (): void {
 
     Route::get('api/notifikasi', [NotificationController::class, 'index'])->name('notifications.index');
     Route::post('api/notifikasi/read', [NotificationController::class, 'markAllRead'])->name('notifications.read');
+
+    Route::get('bantuan', [SupportInboxController::class, 'index'])->name('support.index');
+    Route::post('bantuan', [SupportInboxController::class, 'store'])->name('support.store');
+    Route::post('bantuan/{ticket}/balasan', [SupportInboxController::class, 'reply'])->name('support.reply');
+    Route::get('bantuan/lampiran/{attachment}', [SupportInboxController::class, 'attachment'])->name('support.attachment');
 });
 
 require __DIR__.'/settings.php';

@@ -16,11 +16,15 @@ type Token = {
     created_at: string | null;
     last_used_at: string;
     revoked_at: string | null;
+    expires_at: string | null;
+    abilities: string[];
+    ability_labels: string[];
     owner: string;
 };
 
 type Endpoint = { method: string; path: string; calls: number; percent: number };
-type Log = { time: string | null; endpoint: string; status: string; tone: string; latency: string };
+type Log = { time: string | null; token: string | null; endpoint: string; status: string; tone: string; latency: string };
+type AbilityOption = { value: string; label: string };
 
 type Props = {
     baseUrl: string;
@@ -30,14 +34,17 @@ type Props = {
     total_requests: number;
     average_latency: number;
     logs: Log[];
+    ability_options: AbilityOption[];
 };
 
-export default function AdminApi({ baseUrl, tokens, usage, endpoints, total_requests, average_latency, logs }: Props) {
+export default function AdminApi({ baseUrl, tokens, usage, endpoints, total_requests, average_latency, logs, ability_options }: Props) {
     const [items, setItems] = useState(tokens);
     const [createOpen, setCreateOpen] = useState(false);
     const [auditOpen, setAuditOpen] = useState(false);
     const [name, setName] = useState('');
     const [plain, setPlain] = useState<string | null>(null);
+    const [expiresIn, setExpiresIn] = useState('30');
+    const [scopes, setScopes] = useState<string[]>(['models', 'me']);
     const [busy, setBusy] = useState(false);
     const [revoking, setRevoking] = useState<number | null>(null);
 
@@ -55,7 +62,11 @@ export default function AdminApi({ baseUrl, tokens, usage, endpoints, total_requ
         setBusy(true);
 
         try {
-            const result = await api.post<{ plain: string; token: Token }>('/admin/api-developer', { name });
+            const result = await api.post<{ plain: string; token: Token }>('/admin/api-developer', {
+                name,
+                expires_in_days: expiresIn === '' ? null : Number(expiresIn),
+                abilities: scopes,
+            });
             setItems((current) => [result.token, ...current]);
             setPlain(result.plain);
             setName('');
@@ -174,7 +185,9 @@ export default function AdminApi({ baseUrl, tokens, usage, endpoints, total_requ
                                         </code>
                                         <span className="text-[8.5px] text-muted-foreground">Dibuat {token.created_at ?? '-'}</span>
                                         <span className="text-[8.5px] text-muted-foreground">Dipakai {token.last_used_at}</span>
+                                        <span className="text-[8.5px] text-muted-foreground">Kedaluwarsa {token.expires_at ?? 'tanpa batas'}</span>
                                     </div>
+                                    <p className="mt-1 text-[8.5px] text-muted-foreground">Scope: {token.ability_labels.join(' · ')}</p>
                                 </div>
                             ))}
                             {items.length === 0 && <p className="rounded-[10px] bg-[#f7f6f9] px-3.5 py-6 text-center text-[10.5px] text-muted-foreground">Belum ada API key. Buat kunci pertama Anda.</p>}
@@ -328,6 +341,7 @@ export default function AdminApi({ baseUrl, tokens, usage, endpoints, total_requ
                         <thead>
                             <tr className="bg-[#f7f6f9] text-left text-[8.5px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
                                 <th className="px-3 py-2.5">Timestamp</th>
+                                <th className="px-3 py-2.5">Token</th>
                                 <th className="px-3 py-2.5">Endpoint Inferensi</th>
                                 <th className="px-3 py-2.5">Status Response</th>
                                 <th className="px-3 py-2.5 text-right">Latency</th>
@@ -337,6 +351,7 @@ export default function AdminApi({ baseUrl, tokens, usage, endpoints, total_requ
                             {logs.map((log, index) => (
                                 <tr key={`${log.time}-${index}`} className="border-b border-border/60 text-[10px]">
                                     <td className="px-3 py-3 text-muted-foreground">{log.time}</td>
+                                    <td className="px-3 py-3 text-muted-foreground">{log.token ?? 'Sesi web'}</td>
                                     <td className="px-3 py-3 font-mono text-[9.5px]">{log.endpoint}</td>
                                     <td className="px-3 py-3">
                                         <span className={`rounded px-2 py-0.5 text-[8.5px] font-medium ${log.tone}`}>{log.status}</span>
@@ -346,7 +361,7 @@ export default function AdminApi({ baseUrl, tokens, usage, endpoints, total_requ
                             ))}
                             {logs.length === 0 && (
                                 <tr>
-                                    <td colSpan={4} className="py-8 text-center text-[11px] text-muted-foreground">
+                                    <td colSpan={5} className="py-8 text-center text-[11px] text-muted-foreground">
                                         Belum ada log inferensi.
                                     </td>
                                 </tr>
@@ -384,9 +399,43 @@ export default function AdminApi({ baseUrl, tokens, usage, endpoints, total_requ
                                     placeholder="Nama kunci, mis. Produksi"
                                     className="mt-4 h-9 w-full rounded-[8px] border border-border bg-card px-3 text-[11px] outline-none"
                                 />
+                                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                                    <label className="text-[9px] text-muted-foreground">
+                                        Masa berlaku
+                                        <select
+                                            value={expiresIn}
+                                            onChange={(event) => setExpiresIn(event.target.value)}
+                                            className="mt-1 h-9 w-full rounded-[8px] border border-border bg-card px-2 text-[10.5px] text-foreground outline-none"
+                                        >
+                                            <option value="7">7 hari</option>
+                                            <option value="30">30 hari</option>
+                                            <option value="90">90 hari</option>
+                                            <option value="365">1 tahun</option>
+                                        </select>
+                                    </label>
+                                    <div className="text-[9px] text-muted-foreground">
+                                        Scope akses
+                                        <div className="mt-1 space-y-0.5">
+                                            {ability_options.map((option) => (
+                                                <label key={option.value} className="flex items-center gap-1.5 text-[9.5px] text-foreground">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={scopes.includes(option.value)}
+                                                        onChange={(event) =>
+                                                            setScopes((current) =>
+                                                                event.target.checked ? [...current, option.value] : current.filter((value) => value !== option.value),
+                                                            )
+                                                        }
+                                                    />
+                                                    {option.value}
+                                                </label>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </div>
                                 <button
                                     type="button"
-                                    disabled={busy || name.trim() === ''}
+                                    disabled={busy || name.trim() === '' || scopes.length === 0}
                                     onClick={() => void createKey()}
                                     className="mt-3 w-full rounded-full bg-ink py-2.5 text-[11.5px] font-medium text-white disabled:opacity-50 dark:bg-white dark:text-ink"
                                 >
@@ -428,6 +477,9 @@ export default function AdminApi({ baseUrl, tokens, usage, endpoints, total_requ
                                     <p className="mt-1 text-[9px] text-muted-foreground">
                                         Dibuat {token.created_at ?? '-'} · terakhir dipakai {token.last_used_at}
                                         {token.revoked_at ? ` · dicabut ${token.revoked_at}` : ''} · pemilik {token.owner}
+                                    </p>
+                                    <p className="mt-0.5 text-[9px] text-muted-foreground">
+                                        Scope: {token.ability_labels.join(', ')} · kedaluwarsa {token.expires_at ?? 'tanpa batas'}
                                     </p>
                                 </div>
                             ))}

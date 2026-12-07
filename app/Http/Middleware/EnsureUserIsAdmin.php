@@ -10,7 +10,11 @@ class EnsureUserIsAdmin
 {
     public function handle(Request $request, Closure $next): Response
     {
-        abort_unless($request->user()?->isAdmin() === true, 403, 'Area ini hanya untuk admin Lumara.');
+        abort_unless(
+            $request->user()?->hasPermission('view') === true,
+            403,
+            'Area ini hanya untuk peran dengan akses workspace.',
+        );
 
         return $next($request);
     }

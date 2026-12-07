@@ -14,12 +14,7 @@ class PagesController extends Controller
     public function docs(): Response
     {
         return Inertia::render('admin/docs', [
-            'sections' => [
-                ['title' => 'Mulai cepat', 'body' => 'Hubungkan provider AI di Pengaturan → Provider AI, lalu buka Beranda untuk memulai percakapan pertama.'],
-                ['title' => 'Streaming chat', 'body' => 'Endpoint POST /chat/{uuid}/stream mengirim event SSE berisi delta token, lalu event done saat jawaban selesai.'],
-                ['title' => 'Provider custom', 'body' => 'Setiap endpoint yang kompatibel dengan OpenAI Chat Completions dapat dipakai melalui preset Custom.'],
-            ],
-            'feedback' => $this->docsFeedback(),
+            'feedback' => $this->feedbackSnapshot(),
         ]);
     }
 
@@ -30,20 +25,44 @@ class PagesController extends Controller
             'value' => ['required', 'string', 'in:helpful,not_helpful'],
         ]);
 
-        $key = 'docs.feedback.'.$data['value'];
+        $key = 'docs.feedback.'.$data['slug'].'.'.$data['value'];
         WorkspaceSetting::put($key, (string) ((int) WorkspaceSetting::value($key, '0') + 1));
 
-        return response()->json(['ok' => true, 'feedback' => $this->docsFeedback()]);
+        return response()->json([
+            'ok' => true,
+            'slug' => $data['slug'],
+            'feedback' => $this->feedbackSnapshot(),
+        ]);
     }
 
     /**
-     * @return array{helpful: int, not_helpful: int}
+     * Aggregate documentation feedback per article.
+     *
+     * @return array{total: array{helpful: int, not_helpful: int}, articles: array<string, array{helpful: int, not_helpful: int}>}
      */
-    private function docsFeedback(): array
+    private function feedbackSnapshot(): array
     {
-        return [
-            'helpful' => (int) WorkspaceSetting::value('docs.feedback.helpful', '0'),
-            'not_helpful' => (int) WorkspaceSetting::value('docs.feedback.not_helpful', '0'),
-        ];
+        $articles = [];
+        $total = ['helpful' => 0, 'not_helpful' => 0];
+
+        WorkspaceSetting::query()
+            ->where('key', 'like', 'docs.feedback.%')
+            ->get(['key', 'value'])
+            ->each(function (WorkspaceSetting $setting) use (&$articles, &$total): void {
+                $parts = explode('.', (string) $setting->key);
+
+                if (count($parts) !== 4 || ! in_array($parts[3], ['helpful', 'not_helpful'], true)) {
+                    return;
+                }
+
+                $slug = $parts[2];
+                $type = $parts[3];
+                $count = (int) $setting->value;
+
+                $articles[$slug][$type] = $count;
+                $total[$type] += $count;
+            });
+
+        return ['total' => $total, 'articles' => $articles];
     }
 }

@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 
 /**
@@ -66,6 +67,14 @@ class AutomationRule extends Model
     public function isActive(): bool
     {
         return $this->status === self::STATUS_ACTIVE;
+    }
+
+    /**
+     * @return HasMany<AutomationRun, $this>
+     */
+    public function history(): HasMany
+    {
+        return $this->hasMany(AutomationRun::class)->latest();
     }
 
     public static function actionLabel(string $action): string

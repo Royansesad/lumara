@@ -9,7 +9,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 class AuthenticateApiToken
 {
-    public function handle(Request $request, Closure $next): Response
+    public function handle(Request $request, Closure $next, ?string $ability = null): Response
     {
         $plain = $request->bearerToken();
 
@@ -25,6 +25,10 @@ class AuthenticateApiToken
 
         if ($token->user === null || ! $token->user->is_active) {
             abort(403, 'Akun pemilik token tidak aktif.');
+        }
+
+        if ($ability !== null && ! $token->allows($ability)) {
+            abort(403, 'Token API tidak memiliki scope "'.$ability.'".');
         }
 
         $token->forceFill(['last_used_at' => now()])->save();

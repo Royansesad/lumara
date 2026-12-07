@@ -26,7 +26,7 @@ type Row = {
     id: number;
     name: string;
     email: string;
-    role: 'admin' | 'user';
+    role: 'admin' | 'user' | 'moderator' | 'finance';
     is_active: boolean;
     workspace_tag: string | null;
     plan: string;
@@ -295,7 +295,7 @@ export default function AdminUsers({ users, filters, plans }: { users: Paginated
                                                         {user.role === 'admin' && <BadgeCheck className="size-3 text-[#7c5cff]" />}
                                                     </p>
                                                     <p className="text-[9.5px] text-muted-foreground">
-                                                        {user.role === 'admin' ? 'Admin Utama' : 'Kreator'}
+                                                        {user.role === 'admin' ? 'Admin Utama' : user.role === 'moderator' ? 'Moderator' : user.role === 'finance' ? 'Finance' : 'Kreator'}
                                                         {user.workspace_tag ? ` · ${user.workspace_tag}` : ''}
                                                     </p>
                                                 </div>
@@ -362,7 +362,7 @@ export default function AdminUsers({ users, filters, plans }: { users: Paginated
                                         {active.role === 'admin' && <BadgeCheck className="size-3.5 text-[#7c5cff]" />}
                                     </p>
                                     <p className="mt-0.5 text-[10.5px] text-muted-foreground">
-                                        {active.role === 'admin' ? 'Admin Utama' : 'Kreator'} · {active.email}
+                                        {active.role === 'admin' ? 'Admin Utama' : active.role === 'moderator' ? 'Moderator' : active.role === 'finance' ? 'Finance' : 'Kreator'} · {active.email}
                                     </p>
                                 </div>
                                 <button type="button" onClick={() => setActiveId(null)} className="text-muted-foreground hover:text-foreground" aria-label="Tutup detail">
@@ -444,6 +444,8 @@ export default function AdminUsers({ users, filters, plans }: { users: Paginated
                                     className="h-10 w-full appearance-none rounded-full border border-border bg-card pl-9 pr-9 text-[11.5px] font-medium outline-none"
                                 >
                                     <option value="user">Peran: Kreator</option>
+                                    <option value="moderator">Peran: Moderator</option>
+                                    <option value="finance">Peran: Finance</option>
                                     <option value="admin">Peran: Admin</option>
                                 </select>
                                 <UserRoundCheck className="pointer-events-none absolute left-3.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -508,6 +510,8 @@ export default function AdminUsers({ users, filters, plans }: { users: Paginated
                                     className="h-9 w-full rounded-[8px] border border-border bg-card px-3 text-[11px] outline-none"
                                 >
                                     <option value="user">Kreator</option>
+                                    <option value="moderator">Moderator</option>
+                                    <option value="finance">Finance</option>
                                     <option value="admin">Administrator</option>
                                 </select>
                             </Field>

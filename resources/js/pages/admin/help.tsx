@@ -6,6 +6,9 @@ import { api } from '@/lib/api';
 import { copyText } from '@/lib/clipboard';
 import { cn } from '@/lib/utils';
 
+type Attachment = { id: number; name: string; size: number; url: string };
+type Reply = { id: number; body: string; user: string; created_at: string | null; attachments: Attachment[] };
+
 type Ticket = {
     id: number;
     reference: string;
@@ -13,14 +16,24 @@ type Ticket = {
     subject: string;
     body: string;
     status: string;
+    priority: string;
     user: string;
     created_at: string | null;
+    replies: Reply[];
 };
 
 type Props = {
     tickets: Ticket[];
     status: { ready: boolean; label: string; detail: string };
     open_count: number;
+    priorities: string[];
+};
+
+const priorityTone: Record<string, string> = {
+    rendah: 'bg-[#f1f0f4] text-[#6d6d78]',
+    normal: 'bg-[#e6e9fd] text-[#5b6bd8]',
+    tinggi: 'bg-[#fdf3dd] text-[#b07818]',
+    kritis: 'bg-[#fdeaea] text-[#c2413a]',
 };
 
 const faqs = [
@@ -56,7 +69,7 @@ const statusLabel: Record<string, string> = {
 
 const categories = ['Prioritas Tinggi', 'Infrastruktur', 'Finansial & Tagihan', 'Konsultasi Dedicated SLA'];
 
-export default function AdminHelp({ tickets, status, open_count }: Props) {
+export default function AdminHelp({ tickets, status, open_count, priorities }: Props) {
     const [items, setItems] = useState(tickets);
     const [openFaq, setOpenFaq] = useState(0);
     const [banner, setBanner] = useState(true);
@@ -68,6 +81,11 @@ export default function AdminHelp({ tickets, status, open_count }: Props) {
     const [body, setBody] = useState('');
     const [schedule, setSchedule] = useState('');
     const [busy, setBusy] = useState(false);
+    const [createPriority, setCreatePriority] = useState('normal');
+    const [createFile, setCreateFile] = useState<File | null>(null);
+    const [replyBody, setReplyBody] = useState('');
+    const [replyFile, setReplyFile] = useState<File | null>(null);
+    const [sendingReply, setSendingReply] = useState(false);
 
     const visible = historyOpen ? items : items.filter((ticket) => ticket.status !== 'selesai');
     const activeCount = items.filter((ticket) => ticket.status !== 'selesai').length;
@@ -77,6 +95,8 @@ export default function AdminHelp({ tickets, status, open_count }: Props) {
         setSubject(scheduled ? 'Konsultasi SLA dengan Solution Architect' : '');
         setBody('');
         setSchedule('');
+        setCreatePriority(category === 'Prioritas Tinggi' ? 'tinggi' : 'normal');
+        setCreateFile(null);
         setCreateOpen(true);
     };
 
@@ -85,16 +105,23 @@ export default function AdminHelp({ tickets, status, open_count }: Props) {
 
         try {
             const payloadBody = createCategory === 'Konsultasi Dedicated SLA' && schedule !== '' ? `${body}\n\nJadwal yang diinginkan: ${schedule}` : body;
-            const result = await api.post<{ ticket: Ticket }>('/admin/bantuan', {
-                category: createCategory,
-                subject,
-                body: payloadBody,
-            });
+            const form = new FormData();
+            form.append('category', createCategory);
+            form.append('subject', subject);
+            form.append('body', payloadBody);
+            form.append('priority', createPriority);
+
+            if (createFile) {
+                form.append('attachment', createFile);
+            }
+
+            const result = await api.postForm<{ ticket: Ticket }>('/admin/bantuan', form);
             setItems((current) => [result.ticket, ...current]);
             setCreateOpen(false);
             setSubject('');
             setBody('');
             setSchedule('');
+            setCreateFile(null);
             toast.success(`Tiket ${result.ticket.reference} dibuat.`);
         } catch (error) {
             toast.error(error instanceof Error ? error.message : 'Gagal membuat tiket.');
@@ -111,6 +138,45 @@ export default function AdminHelp({ tickets, status, open_count }: Props) {
             toast.success(`Tiket ${ticket.reference} diperbarui.`);
         } catch (error) {
             toast.error(error instanceof Error ? error.message : 'Gagal memperbarui tiket.');
+        }
+    };
+
+    const updatePriority = async (ticket: Ticket, next: string) => {
+        try {
+            await api.patch(`/admin/bantuan/${ticket.id}`, { priority: next });
+            setItems((current) => current.map((item) => (item.id === ticket.id ? { ...item, priority: next } : item)));
+            setActive((current) => (current && current.id === ticket.id ? { ...current, priority: next } : current));
+            toast.success(`Prioritas ${ticket.reference} diperbarui.`);
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Gagal memperbarui prioritas.');
+        }
+    };
+
+    const sendReply = async () => {
+        if (!active) {
+            return;
+        }
+
+        setSendingReply(true);
+
+        try {
+            const form = new FormData();
+            form.append('body', replyBody);
+
+            if (replyFile) {
+                form.append('attachment', replyFile);
+            }
+
+            const result = await api.postForm<{ reply: Reply }>(`/admin/bantuan/${active.id}/balasan`, form);
+            setItems((current) => current.map((item) => (item.id === active.id ? { ...item, replies: [...item.replies, result.reply] } : item)));
+            setActive((current) => (current ? { ...current, replies: [...current.replies, result.reply] } : current));
+            setReplyBody('');
+            setReplyFile(null);
+            toast.success('Balasan terkirim.');
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Gagal mengirim balasan.');
+        } finally {
+            setSendingReply(false);
         }
     };
 
@@ -211,9 +277,12 @@ export default function AdminHelp({ tickets, status, open_count }: Props) {
                                         <p className="mt-1 text-[12px] font-medium leading-tight">{ticket.subject}</p>
                                         <p className="mt-1 flex items-center gap-1 text-[8.5px] text-muted-foreground">
                                             <Clock className="size-2.5" />
-                                            {ticket.user} · {ticket.created_at}
+                                            {ticket.user} · {ticket.created_at} · {ticket.replies.length} pesan
                                         </p>
                                     </div>
+                                    <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[8.5px] font-medium capitalize', priorityTone[ticket.priority] ?? 'bg-secondary text-muted-foreground')}>
+                                        {ticket.priority}
+                                    </span>
                                     <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[8.5px] font-medium', statusTone[ticket.status])}>{statusLabel[ticket.status] ?? ticket.status}</span>
                                     <ChevronRight className="mt-1 size-3.5 shrink-0 text-muted-foreground" />
                                 </button>
@@ -319,6 +388,20 @@ export default function AdminHelp({ tickets, status, open_count }: Props) {
                             />
                         </label>
                         <label className="block text-[10px] font-medium">
+                            Prioritas
+                            <select
+                                value={createPriority}
+                                onChange={(event) => setCreatePriority(event.target.value)}
+                                className="mt-1 h-9 w-full rounded-[8px] border border-border bg-card px-3 text-[11px] font-normal capitalize outline-none"
+                            >
+                                {priorities.map((priority) => (
+                                    <option key={priority} value={priority}>
+                                        {priority}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                        <label className="block text-[10px] font-medium">
                             Detail
                             <textarea
                                 value={body}
@@ -326,6 +409,14 @@ export default function AdminHelp({ tickets, status, open_count }: Props) {
                                 placeholder="Ceritakan kronologi, endpoint, dan dampaknya"
                                 rows={4}
                                 className="mt-1 w-full rounded-[8px] border border-border bg-card px-3 py-2 text-[11px] font-normal outline-none"
+                            />
+                        </label>
+                        <label className="block text-[10px] font-medium">
+                            Lampiran (opsional, maks 10 MB)
+                            <input
+                                type="file"
+                                onChange={(event) => setCreateFile(event.target.files?.[0] ?? null)}
+                                className="mt-1 w-full text-[10px] font-normal"
                             />
                         </label>
                         {createCategory === 'Konsultasi Dedicated SLA' && (
@@ -357,9 +448,36 @@ export default function AdminHelp({ tickets, status, open_count }: Props) {
                     <p className="mt-1 text-[9.5px] text-muted-foreground">
                         {active.user} · {active.created_at}
                     </p>
-                    <p className="mt-3 whitespace-pre-line rounded-[8px] bg-secondary/60 p-3 text-[10.5px] leading-5 text-[#4b4b56]">{active.body}</p>
-                    <div className="mt-3 flex items-center gap-2">
+                    <div className="mt-3 max-h-[38vh] space-y-2 overflow-y-auto">
+                        {active.replies.map((reply) => (
+                            <div key={reply.id} className="rounded-[8px] bg-secondary/60 p-3">
+                                <p className="text-[8.5px] text-muted-foreground">
+                                    {reply.user} · {reply.created_at}
+                                </p>
+                                <p className="mt-1 whitespace-pre-line text-[10.5px] leading-5 text-[#4b4b56]">{reply.body}</p>
+                                {reply.attachments.map((file) => (
+                                    <a key={file.id} href={file.url} className="mt-1 inline-flex items-center gap-1 text-[9px] font-medium text-[#5b3fc9]">
+                                        Lampiran: {file.name} ({Math.max(1, Math.round(file.size / 1024))} KB)
+                                    </a>
+                                ))}
+                            </div>
+                        ))}
+                        {active.replies.length === 0 && <p className="text-[10px] text-muted-foreground">Belum ada pesan pada tiket ini.</p>}
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
                         <span className={cn('rounded-full px-2 py-0.5 text-[8.5px] font-medium', statusTone[active.status])}>{statusLabel[active.status] ?? active.status}</span>
+                        <select
+                            value={active.priority}
+                            onChange={(event) => void updatePriority(active, event.target.value)}
+                            className="h-6 rounded-full border border-border bg-card px-2 text-[9px] capitalize outline-none"
+                        >
+                            {priorities.map((priority) => (
+                                <option key={priority} value={priority}>
+                                    {priority}
+                                </option>
+                            ))}
+                        </select>
                         <div className="ml-auto flex gap-2">
                             {active.status !== 'selesai' && (
                                 <button type="button" onClick={() => void updateStatus(active, 'selesai')} className="rounded-full bg-[#e3f4ea] px-3 py-1.5 text-[10px] font-medium text-[#2f9e63]">
@@ -376,6 +494,31 @@ export default function AdminHelp({ tickets, status, open_count }: Props) {
                                     Buka kembali
                                 </button>
                             )}
+                        </div>
+                    </div>
+
+                    <div className="mt-3 space-y-2 rounded-[10px] border border-border p-3">
+                        <textarea
+                            value={replyBody}
+                            onChange={(event) => setReplyBody(event.target.value)}
+                            rows={3}
+                            placeholder="Tulis balasan untuk tiket ini..."
+                            className="w-full rounded-[8px] border border-border bg-card px-3 py-2 text-[10.5px] outline-none"
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                            <input
+                                type="file"
+                                onChange={(event) => setReplyFile(event.target.files?.[0] ?? null)}
+                                className="max-w-[200px] text-[9.5px]"
+                            />
+                            <button
+                                type="button"
+                                disabled={sendingReply || replyBody.trim().length < 2}
+                                onClick={() => void sendReply()}
+                                className="ml-auto rounded-full bg-ink px-4 py-1.5 text-[10px] font-medium text-white disabled:opacity-50 dark:bg-white dark:text-ink"
+                            >
+                                {sendingReply ? 'Mengirim...' : 'Kirim balasan'}
+                            </button>
                         </div>
                     </div>
                 </Modal>

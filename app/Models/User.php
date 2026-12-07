@@ -119,6 +119,54 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
         return $this->role === 'admin';
     }
 
+    /**
+     * Roles an administrator may assign from the workspace UI.
+     *
+     * @return list<string>
+     */
+    public static function assignableRoles(): array
+    {
+        return ['user', 'moderator', 'finance', 'admin'];
+    }
+
+    /**
+     * Resolve a capability (view, edit, delete) from the workspace role matrix.
+     */
+    public function hasPermission(string $capability = 'view'): bool
+    {
+        if (! $this->is_active) {
+            return false;
+        }
+
+        $matrix = self::permissionMatrix();
+        $permissions = $matrix[$this->role] ?? null;
+
+        if ($permissions === null) {
+            return $this->role === 'admin';
+        }
+
+        return (bool) ($permissions['can_'.strtolower($capability)] ?? false);
+    }
+
+    /**
+     * @return array<string, array{can_view: bool, can_edit: bool, can_delete: bool}>
+     */
+    private static function permissionMatrix(): array
+    {
+        RolePermission::ensureDefaults();
+
+        return RolePermission::query()
+            ->get(['role', 'can_view', 'can_edit', 'can_delete'])
+            ->mapWithKeys(fn (RolePermission $role): array => [
+                $role->role => [
+                    'can_view' => $role->can_view,
+                    'can_edit' => $role->can_edit,
+                    'can_delete' => $role->can_delete,
+                ],
+            ])
+            ->all();
+    }
+
     public function isActive(): bool
     {
         return $this->is_active;

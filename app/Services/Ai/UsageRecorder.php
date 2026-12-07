@@ -19,6 +19,9 @@ class UsageRecorder
         string $kind = 'chat',
         string $status = 'success',
         ?string $error = null,
+        ?string $promptExcerpt = null,
+        ?string $guardrailSignal = null,
+        ?int $apiTokenId = null,
     ): AiRequest {
         return AiRequest::create([
             'user_id' => $user->id,
@@ -32,6 +35,9 @@ class UsageRecorder
             'latency_ms' => $latencyMs,
             'status' => $status,
             'error' => $error,
+            'prompt_excerpt' => $promptExcerpt,
+            'guardrail_signal' => $guardrailSignal,
+            'api_token_id' => $apiTokenId,
         ]);
     }
 }

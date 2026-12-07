@@ -1,5 +1,5 @@
 import { Head, router } from '@inertiajs/react';
-import { BookOpen, Check, CircleAlert, Lock, Mail, Send, ShieldCheck, SquareArrowOutUpRight, UserPlus, X } from 'lucide-react';
+import { BookOpen, Check, CircleAlert, Download, Lock, Mail, Search, Send, ShieldCheck, SquareArrowOutUpRight, UserPlus, X } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
@@ -17,16 +17,28 @@ type Role = {
 };
 
 type Activity = { id: number; time: string | null; user: string; action: string; module: string };
+type ActivityPage = { data: Activity[]; current_page: number; last_page: number; total: number };
 type Person = { id: number; name: string; email: string; role: string; is_active: boolean };
 
 type Props = {
     roles: Role[];
     users: Person[];
-    activity: Activity[];
+    activity: ActivityPage;
+    activityFilters: { q: string; module: string; range: number };
+    activityModules: string[];
     settings: { two_factor_required: boolean; owner_id: number | null; owner_name: string | null };
 };
 
-export default function AdminSettings({ roles, users, activity, settings }: Props) {
+export default function AdminSettings({ roles, users, activity, activityFilters, activityModules, settings }: Props) {
+    const rows = activity.data;
+    const [activityQuery, setActivityQuery] = useState(activityFilters.q);
+    const [activityModule, setActivityModule] = useState(activityFilters.module);
+    const [activityRange, setActivityRange] = useState(String(activityFilters.range));
+    const exportHref = `/admin/pengaturan/aktivitas/ekspor?${new URLSearchParams({
+        q: activityQuery,
+        module: activityModule,
+        range: activityRange,
+    }).toString()}`;
     const [matrix, setMatrix] = useState(roles);
     const [email, setEmail] = useState('');
     const [role, setRole] = useState('user');
@@ -62,6 +74,19 @@ export default function AdminSettings({ roles, users, activity, settings }: Prop
         } catch (error) {
             toast.error(error instanceof Error ? error.message : 'Gagal memperbarui izin peran.');
         }
+    };
+
+    const applyActivityFilters = (next: { q?: string; module?: string; range?: string; page?: number }) => {
+        router.get(
+            '/admin/pengaturan',
+            {
+                q: activityQuery,
+                module: activityModule,
+                range: activityRange,
+                ...next,
+            },
+            { preserveState: true, preserveScroll: true, replace: true },
+        );
     };
 
     const toggleTwoFactor = async () => {
@@ -256,6 +281,8 @@ export default function AdminSettings({ roles, users, activity, settings }: Prop
                                         className="mt-1 h-10 w-full rounded-[8px] border border-border bg-card px-3 text-[11px] outline-none"
                                     >
                                         <option value="user">Kreator</option>
+                                        <option value="moderator">Moderator</option>
+                                        <option value="finance">Finance</option>
                                         <option value="admin">Administrator</option>
                                     </select>
                                 </div>
@@ -293,9 +320,59 @@ export default function AdminSettings({ roles, users, activity, settings }: Prop
                         </div>
 
                         <div>
-                            <div className="flex items-center justify-between">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
                                 <h3 className="text-[13px] font-semibold tracking-[-0.02em]">Log Aktivitas Keamanan</h3>
-                                <span className="text-[9px] text-muted-foreground">{activity.length} peristiwa terbaru</span>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    <div className="relative">
+                                        <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3 -translate-y-1/2 text-muted-foreground" />
+                                        <input
+                                            value={activityQuery}
+                                            onChange={(event) => setActivityQuery(event.target.value)}
+                                            onKeyDown={(event) => {
+                                                if (event.key === 'Enter') {
+                                                    applyActivityFilters({ q: activityQuery });
+                                                }
+                                            }}
+                                            placeholder="Cari aktivitas / pengguna"
+                                            className="h-7 w-[170px] rounded-full border border-border bg-card pl-7 pr-2 text-[9.5px] outline-none"
+                                        />
+                                    </div>
+                                    <select
+                                        value={activityModule}
+                                        onChange={(event) => {
+                                            setActivityModule(event.target.value);
+                                            applyActivityFilters({ module: event.target.value, page: 1 });
+                                        }}
+                                        className="h-7 rounded-full border border-border bg-card px-2 text-[9.5px] outline-none"
+                                    >
+                                        <option value="">Semua modul</option>
+                                        {activityModules.map((module) => (
+                                            <option key={module} value={module}>
+                                                {module}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    <select
+                                        value={activityRange}
+                                        onChange={(event) => {
+                                            setActivityRange(event.target.value);
+                                            applyActivityFilters({ range: event.target.value, page: 1 });
+                                        }}
+                                        className="h-7 rounded-full border border-border bg-card px-2 text-[9.5px] outline-none"
+                                    >
+                                        <option value="0">Semua waktu</option>
+                                        <option value="1">24 jam</option>
+                                        <option value="7">7 hari</option>
+                                        <option value="30">30 hari</option>
+                                        <option value="90">90 hari</option>
+                                    </select>
+                                    <a href={exportHref} className="inline-flex h-7 items-center gap-1 rounded-full border border-border px-2 text-[9.5px]">
+                                        <Download className="size-2.5" /> CSV
+                                    </a>
+                                    <button type="button" onClick={() => applyActivityFilters({ q: activityQuery, page: 1 })} className="h-7 rounded-full bg-ink px-2.5 text-[9.5px] text-white dark:bg-white dark:text-ink">
+                                        Terapkan
+                                    </button>
+                                </div>
                             </div>
                             <table className="mt-2 w-full">
                                 <thead>
@@ -307,7 +384,7 @@ export default function AdminSettings({ roles, users, activity, settings }: Prop
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {activity.map((item) => (
+                                    {rows.map((item) => (
                                         <tr key={item.id} className="border-b border-border/70 text-[10px]">
                                             <td className="px-3 py-2.5 text-muted-foreground">{item.time}</td>
                                             <td className="px-3 py-2.5 font-medium">{item.user}</td>
@@ -320,7 +397,7 @@ export default function AdminSettings({ roles, users, activity, settings }: Prop
                                             </td>
                                         </tr>
                                     ))}
-                                    {activity.length === 0 && (
+                                    {rows.length === 0 && (
                                         <tr>
                                             <td colSpan={4} className="py-6 text-center text-[10.5px] text-muted-foreground">
                                                 Belum ada aktivitas admin tercatat.
@@ -329,6 +406,30 @@ export default function AdminSettings({ roles, users, activity, settings }: Prop
                                     )}
                                 </tbody>
                             </table>
+
+                            <div className="mt-2 flex items-center justify-between text-[9px] text-muted-foreground">
+                                <span>
+                                    Halaman {activity.current_page} dari {activity.last_page} · {activity.total} peristiwa
+                                </span>
+                                <div className="flex gap-1">
+                                    <button
+                                        type="button"
+                                        disabled={activity.current_page <= 1}
+                                        onClick={() => applyActivityFilters({ page: activity.current_page - 1 })}
+                                        className="rounded-full border border-border px-2 py-0.5 disabled:opacity-40"
+                                    >
+                                        Sebelumnya
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={activity.current_page >= activity.last_page}
+                                        onClick={() => applyActivityFilters({ page: activity.current_page + 1 })}
+                                        className="rounded-full border border-border px-2 py-0.5 disabled:opacity-40"
+                                    >
+                                        Berikutnya
+                                    </button>
+                                </div>
+                            </div>
                         </div>
 
                         <div className="rounded-[16px] bg-[#fdf1f0] p-5">

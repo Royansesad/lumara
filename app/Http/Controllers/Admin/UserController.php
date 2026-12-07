@@ -48,7 +48,7 @@ class UserController extends Controller
         $data = $request->validate([
             'name' => ['required', 'string', 'max:80'],
             'email' => ['required', 'email', 'max:120', 'unique:users,email'],
-            'role' => ['required', 'string', 'in:user,admin'],
+            'role' => ['required', 'string', 'in:'.implode(',', User::assignableRoles())],
             'plan_id' => ['nullable', 'integer', 'exists:plans,id'],
             'password' => ['nullable', 'string', 'min:8', 'max:72'],
         ]);
@@ -67,7 +67,7 @@ class UserController extends Controller
     public function update(Request $request, User $user): JsonResponse
     {
         $data = $request->validate([
-            'role' => ['sometimes', 'string', 'in:user,admin'],
+            'role' => ['sometimes', 'string', 'in:'.implode(',', User::assignableRoles())],
             'plan_id' => ['sometimes', 'integer', 'exists:plans,id'],
             'is_active' => ['sometimes', 'boolean'],
             'workspace_tag' => ['sometimes', 'nullable', 'string', 'max:40'],

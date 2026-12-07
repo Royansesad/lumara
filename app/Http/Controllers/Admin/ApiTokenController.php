@@ -41,10 +41,16 @@ class ApiTokenController extends Controller
                 'name' => $token->name,
                 'prefix' => $token->prefix,
                 'last_four' => $token->last_four,
-                'status' => $token->isRevoked() ? 'dicabut' : 'aktif',
+                'status' => $token->status(),
                 'created_at' => $token->created_at?->format('d M Y'),
                 'last_used_at' => $token->last_used_at?->diffForHumans() ?? 'Belum pernah',
                 'revoked_at' => $token->revoked_at?->format('d M Y H:i'),
+                'expires_at' => $token->expires_at?->format('d M Y'),
+                'abilities' => $token->abilities ?? ['*'],
+                'ability_labels' => collect($token->abilities ?? ['*'])
+                    ->map(fn (string $ability): string => $ability === '*' ? 'Semua scope' : (ApiToken::ABILITIES[$ability] ?? $ability))
+                    ->values()
+                    ->all(),
                 'owner' => (string) data_get($token, 'user.name', 'Sistem'),
             ])
             ->all();
@@ -69,12 +75,14 @@ class ApiTokenController extends Controller
             ->all();
 
         $logs = AiRequest::query()
+            ->with('apiToken:id,name')
             ->where('created_at', '>=', $since)
             ->latest()
             ->limit(5)
             ->get()
             ->map(fn (AiRequest $row): array => [
                 'time' => $row->created_at?->format('H:i:s'),
+                'token' => data_get($row, 'apiToken.name'),
                 'endpoint' => self::ENDPOINTS[(string) $row->kind] ?? 'POST /v1/'.(string) $row->kind,
                 'status' => match ($row->status) {
                     'success' => '200 OK',
@@ -93,6 +101,10 @@ class ApiTokenController extends Controller
         return Inertia::render('admin/api', [
             'baseUrl' => url('/api/v1'),
             'tokens' => $tokens,
+            'ability_options' => collect(ApiToken::ABILITIES)
+                ->map(fn (string $label, string $value): array => ['value' => $value, 'label' => $label])
+                ->values()
+                ->all(),
             'usage' => [
                 'used' => $usedTokens,
                 'limit' => $tokenLimit,
@@ -111,13 +123,21 @@ class ApiTokenController extends Controller
     {
         $data = $request->validate([
             'name' => ['required', 'string', 'max:80'],
+            'expires_in_days' => ['nullable', 'integer', 'min:1', 'max:365'],
+            'abilities' => ['sometimes', 'array', 'min:1'],
+            'abilities.*' => ['string', 'in:'.implode(',', array_keys(ApiToken::ABILITIES))],
         ]);
 
         $user = $request->user();
 
         abort_if($user === null, 401);
 
-        $result = ApiToken::issue($user, $data['name']);
+        $abilities = array_values($data['abilities'] ?? []);
+        $expiresAt = filled($data['expires_in_days'] ?? null)
+            ? now()->addDays((int) $data['expires_in_days'])
+            : null;
+
+        $result = ApiToken::issue($user, $data['name'], $expiresAt, $abilities === [] ? ['*'] : $abilities);
 
         $this->audit->record($request->user(), 'api.dibuat', "Membuat kunci API {$data['name']}.", $result['token']);
 
@@ -132,6 +152,12 @@ class ApiTokenController extends Controller
                 'created_at' => $result['token']->created_at?->format('d M Y'),
                 'last_used_at' => 'Belum pernah',
                 'revoked_at' => null,
+                'expires_at' => $result['token']->expires_at?->format('d M Y'),
+                'abilities' => $result['token']->abilities ?? ['*'],
+                'ability_labels' => collect($result['token']->abilities ?? ['*'])
+                    ->map(fn (string $ability): string => $ability === '*' ? 'Semua scope' : (ApiToken::ABILITIES[$ability] ?? $ability))
+                    ->values()
+                    ->all(),
                 'owner' => (string) $request->user()?->name,
             ],
         ]);

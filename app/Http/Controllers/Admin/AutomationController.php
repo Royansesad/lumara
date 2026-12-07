@@ -4,12 +4,14 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\AutomationRule;
+use App\Models\AutomationRun;
 use App\Services\AdminAudit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Inertia\Inertia;
 use Inertia\Response;
+use Throwable;
 
 class AutomationController extends Controller
 {
@@ -19,6 +21,7 @@ class AutomationController extends Controller
     {
         return Inertia::render('admin/automation', [
             'automations' => AutomationRule::query()
+                ->with(['history' => fn ($query) => $query->with('user:id,name')->limit(10)])
                 ->orderBy('id')
                 ->get()
                 ->map(fn (AutomationRule $rule): array => [
@@ -30,6 +33,14 @@ class AutomationController extends Controller
                     'status' => $rule->status,
                     'runs' => $rule->runs,
                     'last_run_at' => $rule->last_run_at?->diffForHumans(),
+                    'history' => $rule->history->map(fn (AutomationRun $run): array => [
+                        'id' => $run->id,
+                        'status' => $run->status,
+                        'output' => $run->output,
+                        'duration_ms' => $run->duration_ms,
+                        'user' => (string) data_get($run, 'user.name', 'Sistem'),
+                        'created_at' => $run->created_at?->format('d M Y H:i'),
+                    ])->all(),
                 ])
                 ->all(),
             'actions' => collect(AutomationRule::ACTIONS)
@@ -94,17 +105,46 @@ class AutomationController extends Controller
             return response()->json(['message' => 'Aksi otomasi tidak dikenal.'], 422);
         }
 
-        Artisan::call($action['command']);
+        $startedAt = microtime(true);
+        $status = AutomationRun::STATUS_SUCCEEDED;
+
+        try {
+            Artisan::call($action['command']);
+            $output = trim(Artisan::output());
+        } catch (Throwable $exception) {
+            $status = AutomationRun::STATUS_FAILED;
+            $output = $exception->getMessage();
+        }
+
+        $duration = (int) round((microtime(true) - $startedAt) * 1000);
+
+        $run = AutomationRun::query()->create([
+            'automation_rule_id' => $rule->id,
+            'user_id' => $request->user()?->id,
+            'status' => $status,
+            'output' => $output === '' ? 'Perintah selesai tanpa keluaran.' : $output,
+            'duration_ms' => $duration,
+        ]);
 
         $rule->update(['runs' => $rule->runs + 1, 'last_run_at' => now()]);
 
-        $this->audit->record($request->user(), 'otomasi.dijalankan', "Menjalankan aturan otomasi {$rule->name}.", $rule);
+        $this->audit->record($request->user(), 'otomasi.dijalankan', "Menjalankan aturan otomasi {$rule->name} ({$status}).", $rule);
 
         return response()->json([
-            'ok' => true,
-            'output' => trim(Artisan::output()),
+            'ok' => $status === AutomationRun::STATUS_SUCCEEDED,
+            'status' => $status,
+            'output' => $run->output,
+            'duration_ms' => $duration,
             'runs' => $rule->runs,
             'last_run_at' => $rule->last_run_at?->diffForHumans(),
+            'history' => [
+                'id' => $run->id,
+                'status' => $run->status,
+                'output' => $run->output,
+                'duration_ms' => $run->duration_ms,
+                'user' => (string) $request->user()?->name,
+                'created_at' => $run->created_at?->format('d M Y H:i'),
+            ],
         ]);
     }
 

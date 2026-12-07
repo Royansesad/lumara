@@ -95,7 +95,8 @@ it('classifies moderation risk from provider errors and repeat failures', functi
     expect($risk->classify($request('Konten sensitif terdeteksi'))['level'])->toBe(RequestRisk::HIGH)
         ->and($risk->classify($request('Permintaan gagal (400): Tidak ada detail dari provider.'))['level'])->toBe(RequestRisk::MEDIUM)
         ->and($risk->classify($request('Provider timeout setelah 30 detik.'))['level'])->toBe(RequestRisk::LOW)
-        ->and($risk->classify($request('Provider timeout setelah 30 detik.'), 4)['level'])->toBe(RequestRisk::HIGH);
+        ->and($risk->classify($request('Permintaan tidak dapat diproses.'), 5)['level'])->toBe(RequestRisk::HIGH)
+        ->and($risk->classify($request('Provider timeout setelah 30 detik.'), 10)['level'])->toBe(RequestRisk::LOW);
 });
 
 it('labels each moderation flag with its derived risk', function (): void {
@@ -199,5 +200,6 @@ it('stores documentation feedback', function (): void {
     $this->actingAs($this->admin)
         ->postJson('/admin/dokumentasi/masukan', ['slug' => 'memulai-gateway', 'value' => 'helpful'])
         ->assertOk()
-        ->assertJsonPath('feedback.helpful', 1);
+        ->assertJsonPath('feedback.articles.memulai-gateway.helpful', 1)
+        ->assertJsonPath('feedback.total.helpful', 1);
 });

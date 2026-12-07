@@ -6,7 +6,9 @@ use App\Mail\Transport\MailjetTransport;
 use App\Services\QueueHealth;
 use App\Services\RealtimeAvailability;
 use Carbon\CarbonImmutable;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\DevCommands;
+use Illuminate\Http\Request;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Events\Looping;
 use Illuminate\Support\Facades\Cache;
@@ -14,6 +16,7 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 
@@ -34,6 +37,7 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->configureDefaults();
         $this->configureMail();
+        $this->configureRateLimiting();
         $this->disableUnreachableRealtime();
         $this->recordQueueHeartbeat();
         $this->registerDevProcesses();
@@ -79,6 +83,15 @@ class AppServiceProvider extends ServiceProvider
         if (config('broadcasting.default') === 'reverb' && ! app(RealtimeAvailability::class)->enabled()) {
             config(['broadcasting.default' => 'null']);
         }
+    }
+
+    /**
+     * Batasi laju permintaan API per token, bukan per IP.
+     */
+    protected function configureRateLimiting(): void
+    {
+        RateLimiter::for('api-token', fn (Request $request): Limit => Limit::perMinute(60)
+            ->by((string) ($request->attributes->get('apiToken')?->id ?? $request->ip())));
     }
 
     /**

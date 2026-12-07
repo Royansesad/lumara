@@ -6,6 +6,8 @@ import { api } from '@/lib/api';
 import { formatNumber } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
+type Run = { id: number; status: string; output: string | null; duration_ms: number | null; user: string; created_at: string | null };
+
 type Automation = {
     id: number;
     name: string;
@@ -15,6 +17,7 @@ type Automation = {
     status: string;
     runs: number;
     last_run_at: string | null;
+    history: Run[];
 };
 
 type ActionOption = { value: string; label: string; description: string };
@@ -49,12 +52,27 @@ export default function AdminAutomation({ automations, actions }: { automations:
     };
 
     const runNow = async (rule: Automation) => {
+        if (!window.confirm(`Jalankan ${rule.action_label} sekarang? Tindakan ini langsung mengubah sistem.`)) {
+            return;
+        }
+
         setRunning(rule.id);
 
         try {
-            const result = await api.post<{ runs: number; output: string }>(`/admin/otomasi/${rule.id}/jalankan`, {});
-            setRules((current) => current.map((item) => (item.id === rule.id ? { ...item, runs: result.runs, last_run_at: 'baru saja' } : item)));
-            toast.success(`${rule.name} dijalankan.${result.output ? ` ${result.output}` : ''}`);
+            const result = await api.post<{ runs: number; output: string; status: string; history: Run }>(`/admin/otomasi/${rule.id}/jalankan`, {});
+            setRules((current) =>
+                current.map((item) =>
+                    item.id === rule.id
+                        ? { ...item, runs: result.runs, last_run_at: 'baru saja', history: [result.history, ...item.history].slice(0, 10) }
+                        : item,
+                ),
+            );
+
+            if (result.status === 'selesai') {
+                toast.success(`${rule.name} dijalankan dalam ${result.history.duration_ms ?? 0} ms.`);
+            } else {
+                toast.error(`Eksekusi gagal: ${result.output}`);
+            }
         } catch (error) {
             toast.error(error instanceof Error ? error.message : 'Gagal menjalankan otomasi.');
         } finally {
@@ -92,6 +110,7 @@ export default function AdminAutomation({ automations, actions }: { automations:
                     status: 'aktif',
                     runs: 0,
                     last_run_at: null,
+                    history: [],
                 },
             ]);
             setName('');
@@ -233,6 +252,32 @@ export default function AdminAutomation({ automations, actions }: { automations:
                                         <p className="text-[8.5px] font-semibold uppercase tracking-[0.1em] text-[#5b3fc9]">Tindakan</p>
                                         <p className="text-[10.5px] leading-4 text-[#5b3fc9]">{rule.action_label}</p>
                                     </div>
+
+                                    {rule.history.length > 0 && (
+                                        <details className="mt-3 rounded-[10px] bg-[#f7f6f9] px-3 py-2">
+                                            <summary className="cursor-pointer text-[9.5px] font-medium text-[#4b4b56]">Riwayat eksekusi ({rule.history.length})</summary>
+                                            <div className="mt-2 space-y-1.5">
+                                                {rule.history.map((run) => (
+                                                    <div key={run.id} className="rounded-[8px] bg-white px-2.5 py-1.5 text-[9px]">
+                                                        <div className="flex flex-wrap items-center gap-2">
+                                                            <span
+                                                                className={cn(
+                                                                    'rounded-full px-1.5 py-0.5 text-[8px] font-medium',
+                                                                    run.status === 'selesai' ? 'bg-[#e3f4ea] text-[#2f9e63]' : 'bg-[#fdeaea] text-[#c2413a]',
+                                                                )}
+                                                            >
+                                                                {run.status}
+                                                            </span>
+                                                            <span className="text-muted-foreground">{run.created_at}</span>
+                                                            <span className="text-muted-foreground">{run.user}</span>
+                                                            <span className="ml-auto text-muted-foreground">{run.duration_ms ?? 0} ms</span>
+                                                        </div>
+                                                        {run.output && <p className="mt-1 break-words font-mono text-[8.5px] text-[#6d6d78]">{run.output}</p>}
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </details>
+                                    )}
 
                                     <div className="mt-3 flex items-center gap-2 border-t border-border/70 pt-2.5">
                                         <button

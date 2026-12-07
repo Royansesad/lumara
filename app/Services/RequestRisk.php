@@ -74,23 +74,53 @@ class RequestRisk
             ->all();
     }
 
+    public static function ruleTitle(?string $signal): string
+    {
+        if ($signal === null) {
+            return 'Tinjauan manual';
+        }
+
+        return self::RULES[$signal]['title'] ?? str($signal)->headline()->toString();
+    }
+
     /**
-     * Classify the risk of a failed request from its status and provider error.
+     * Classify the risk of a failed request from its guardrail signal, status and provider error.
      *
      * @return array{level: string, rule: string, signal: string, reason: string}
      */
     public function classify(AiRequest $request, int $recentFailures = 0): array
     {
-        if ($recentFailures >= 3) {
+        if ($request->guardrail_signal !== null) {
+            return [
+                'level' => self::HIGH,
+                'rule' => 'Guardrail konten',
+                'signal' => 'guardrail',
+                'reason' => 'Diblokir guardrail pra-inferensi sebelum permintaan dikirim ke provider.',
+            ];
+        }
+
+        $matched = $this->match((string) $request->error);
+        $threshold = max(2, (int) config('moderation.burst.threshold', 5));
+        $excluded = (array) config('moderation.burst.excluded_signals', []);
+
+        if ($recentFailures >= $threshold && ! in_array($matched['signal'], $excluded, true) && $matched['level'] !== self::HIGH) {
             return [
                 'level' => self::HIGH,
                 'rule' => 'Pengulangan kegagalan',
                 'signal' => 'pengulangan',
-                'reason' => $recentFailures.' permintaan gagal dikirim akun ini dalam satu jam terakhir.',
+                'reason' => $recentFailures.' permintaan gagal dikirim akun ini dalam '.$this->windowLabel().' terakhir.',
             ];
         }
 
-        $error = mb_strtolower((string) $request->error);
+        return $matched;
+    }
+
+    /**
+     * @return array{level: string, rule: string, signal: string, reason: string}
+     */
+    private function match(string $error): array
+    {
+        $error = mb_strtolower($error);
 
         foreach (self::RULES as $key => $rule) {
             foreach ($rule['patterns'] as $pattern) {
@@ -111,5 +141,12 @@ class RequestRisk
             'signal' => 'lainnya',
             'reason' => 'Permintaan gagal tanpa sinyal guardrail yang dikenali; periksa konteks sebelum memutuskan.',
         ];
+    }
+
+    private function windowLabel(): string
+    {
+        $minutes = (int) config('moderation.burst.window_minutes', 60);
+
+        return $minutes >= 60 ? (int) round($minutes / 60).' jam' : $minutes.' menit';
     }
 }

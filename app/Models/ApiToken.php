@@ -15,20 +15,35 @@ use Illuminate\Support\Str;
  * @property string $prefix
  * @property string $token_hash
  * @property string $last_four
+ * @property array<int, string>|null $abilities
+ * @property Carbon|null $expires_at
  * @property Carbon|null $last_used_at
  * @property Carbon|null $revoked_at
  * @property Carbon|null $created_at
  * @property-read User|null $user
  */
-#[Fillable(['user_id', 'name', 'prefix', 'token_hash', 'last_four', 'last_used_at', 'revoked_at'])]
+#[Fillable(['user_id', 'name', 'prefix', 'token_hash', 'last_four', 'abilities', 'expires_at', 'last_used_at', 'revoked_at'])]
 class ApiToken extends Model
 {
+    /**
+     * Scopes a token may be limited to.
+     *
+     * @var array<string, string>
+     */
+    public const ABILITIES = [
+        'models' => 'Membaca katalog model (/v1/models)',
+        'me' => 'Membaca identitas token (/v1/me)',
+        'chat' => 'Mengirim permintaan inferensi chat',
+    ];
+
     /**
      * @return array<string, string>
      */
     protected function casts(): array
     {
         return [
+            'abilities' => 'array',
+            'expires_at' => 'datetime',
             'last_used_at' => 'datetime',
             'revoked_at' => 'datetime',
         ];
@@ -47,12 +62,46 @@ class ApiToken extends Model
         return $this->revoked_at !== null;
     }
 
+    public function isExpired(): bool
+    {
+        return $this->expires_at !== null && $this->expires_at->isPast();
+    }
+
+    public function isUsable(): bool
+    {
+        return ! $this->isRevoked() && ! $this->isExpired();
+    }
+
+    public function status(): string
+    {
+        return match (true) {
+            $this->isRevoked() => 'dicabut',
+            $this->isExpired() => 'kedaluwarsa',
+            default => 'aktif',
+        };
+    }
+
+    /**
+     * A token without explicit scopes keeps full access for backwards compatibility.
+     */
+    public function allows(string $ability): bool
+    {
+        $abilities = $this->abilities;
+
+        if ($abilities === null || $abilities === []) {
+            return true;
+        }
+
+        return in_array('*', $abilities, true) || in_array($ability, $abilities, true);
+    }
+
     /**
      * Issue a new personal API token and return the model with its plain text.
      *
+     * @param  array<int, string>  $abilities
      * @return array{token: self, plain: string}
      */
-    public static function issue(User $user, string $name): array
+    public static function issue(User $user, string $name, ?\DateTimeInterface $expiresAt = null, array $abilities = ['*']): array
     {
         $random = Str::random(40);
         $plain = 'lum_'.Str::lower(Str::random(6)).'_'.$random;
@@ -63,6 +112,8 @@ class ApiToken extends Model
             'prefix' => substr($plain, 0, 14),
             'token_hash' => hash('sha256', $plain),
             'last_four' => substr($plain, -4),
+            'abilities' => $abilities,
+            'expires_at' => $expiresAt,
         ]);
 
         return ['token' => $token, 'plain' => $plain];
@@ -73,6 +124,7 @@ class ApiToken extends Model
         return self::query()
             ->where('token_hash', hash('sha256', $plain))
             ->whereNull('revoked_at')
+            ->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
             ->first();
     }
 }

@@ -62,9 +62,36 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
     return payload as T;
 }
 
+async function requestForm<T>(url: string, body: FormData): Promise<T> {
+    const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+            Accept: 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            ...csrfHeaders(),
+        },
+        credentials: 'same-origin',
+        body,
+    });
+
+    const text = await response.text();
+    const payload = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+
+    if (!response.ok) {
+        const message =
+            (payload.message as string | undefined) ??
+            (response.status === 422 ? 'Data yang dikirim belum lengkap.' : 'Terjadi kesalahan pada server.');
+
+        throw new ApiError(message, response.status);
+    }
+
+    return payload as T;
+}
+
 export const api = {
     get: <T>(url: string) => request<T>('GET', url),
     post: <T>(url: string, body?: unknown) => request<T>('POST', url, body),
+    postForm: <T>(url: string, body: FormData) => requestForm<T>(url, body),
     patch: <T>(url: string, body?: unknown) => request<T>('PATCH', url, body),
     del: <T>(url: string, body?: unknown) => request<T>('DELETE', url, body),
 };

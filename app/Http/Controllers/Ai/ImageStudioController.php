@@ -12,6 +12,9 @@ use App\Services\Ai\AiException;
 use App\Services\Ai\AiManager;
 use App\Services\Ai\Dto\ModelInfo;
 use App\Services\Ai\GenerationWatchdog;
+use App\Services\Ai\UsageRecorder;
+use App\Services\Moderation\Guardrail;
+use App\Services\Moderation\PromptRedactor;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -84,6 +87,31 @@ class ImageStudioController extends Controller
             'provider_id' => ['nullable', 'integer', 'exists:ai_providers,id'],
             'source' => ['nullable', 'image', 'max:4096'],
         ]);
+
+        if (config('moderation.preflight.enabled', true)) {
+            $violation = app(Guardrail::class)->scan($data['prompt']);
+
+            if ($violation !== null) {
+                app(UsageRecorder::class)->record(
+                    user: $request->user(),
+                    providerId: null,
+                    preset: 'platform',
+                    modelSlug: $data['model'] ?? null,
+                    tokensIn: 0,
+                    tokensOut: 0,
+                    cost: 0.0,
+                    kind: 'image',
+                    status: 'blocked',
+                    error: $violation['reason'],
+                    promptExcerpt: app(PromptRedactor::class)->excerpt($data['prompt']),
+                    guardrailSignal: $violation['signal'],
+                );
+
+                return response()->json([
+                    'message' => 'Permintaan diblokir guardrail '.$violation['title'].'. Ubah prompt lalu coba lagi.',
+                ], 422);
+            }
+        }
 
         $providerId = isset($data['provider_id']) ? (int) $data['provider_id'] : null;
 

@@ -16,9 +16,27 @@ type Flag = {
     risk_reason: string;
     decision: string | null;
     note: string | null;
+    age_hours: number;
+    overdue: boolean;
+    prompt_excerpt: string | null;
+    assigned_to: string | null;
+    assigned_to_id: number | null;
+    reviewed_at: string | null;
+    reviewed_by: string | null;
 };
 
-type Counts = { pending: number; approved_today: number; rejected_today: number };
+type Counts = { pending: number; approved_today: number; rejected_today: number; assigned: number };
+type Rule = { key: string; title: string; description: string; level: string };
+
+type Props = {
+    policies: Rule[];
+    guardrails: { key: string; title: string; description: string }[];
+    flags: Flag[];
+    counts: Counts;
+    sla_hours: number;
+    burst: { threshold: number; window_minutes: number; excluded_signals: string[] };
+    can_edit: boolean;
+};
 
 const severityTone: Record<string, string> = {
     tinggi: 'text-[#c2413a]',
@@ -51,7 +69,7 @@ const rejectionReasons = [
     'Spam atau permintaan berulang',
 ];
 
-export default function AdminModeration({ policies, flags, counts }: { policies: { key: string; title: string; description: string; level: string }[]; flags: Flag[]; counts: Counts }) {
+export default function AdminModeration({ policies, guardrails, flags, counts, sla_hours, burst, can_edit }: Props) {
     const [tab, setTab] = useState('Semua');
     const [page, setPage] = useState(1);
     const [activeId, setActiveId] = useState<number | null>(flags[0]?.id ?? null);
@@ -61,11 +79,15 @@ export default function AdminModeration({ policies, flags, counts }: { policies:
     const [summary, setSummary] = useState(counts);
     const [reason, setReason] = useState(flags[0]?.note ?? rejectionReasons[0]);
     const [saving, setSaving] = useState(false);
+    const [assignments, setAssignments] = useState<Record<number, string | null>>(
+        Object.fromEntries(flags.map((flag) => [flag.id, flag.assigned_to])),
+    );
 
     const queue = flags.map((flag) => ({
         ...flag,
         state: decisions[flag.id]?.decision ?? 'perlu_tinjau',
         note: decisions[flag.id]?.note ?? null,
+        assignee: assignments[flag.id] ?? null,
     }));
     const filtered = tab === 'Semua' ? queue : queue.filter((item) => item.risk === tab.toLowerCase());
     const perPage = 6;
@@ -98,6 +120,51 @@ export default function AdminModeration({ policies, flags, counts }: { policies:
         }
     };
 
+    const assign = async (assignToMe: boolean) => {
+        if (!active) {
+            return;
+        }
+
+        setSaving(true);
+
+        try {
+            const result = await api.post<{ assigned_to: string | null }>(`/admin/moderasi/${active.id}/tugas`, { assign: assignToMe });
+            setAssignments((current) => ({ ...current, [active.id]: result.assigned_to }));
+            setSummary((current) => ({ ...current, assigned: Math.max(0, current.assigned + (assignToMe ? 1 : -1)) }));
+            toast.success(assignToMe ? 'Tugas tinjauan diambil.' : 'Tugas tinjauan dilepas.');
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Gagal memperbarui penugasan.');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const bulkApprove = async () => {
+        const ids = visible.filter((row) => row.decision === null).map((row) => row.id);
+
+        if (ids.length === 0) {
+            toast.info('Tidak ada antrean tertunda pada halaman ini.');
+            return;
+        }
+
+        if (!window.confirm(`Setujui ${ids.length} permintaan pada halaman ini? Pemilik permintaan akan melihat keputusan ini.`)) {
+            return;
+        }
+
+        setSaving(true);
+
+        try {
+            const result = await api.post<{ counts: Counts; updated: number }>('/admin/moderasi/bulk', { ids, decision: 'disetujui', reason: null });
+            setDecisions((current) => ({ ...current, ...Object.fromEntries(ids.map((id) => [id, { decision: 'disetujui', note: null }])) }));
+            setSummary(result.counts);
+            toast.success(`${result.updated} antrean disetujui.`);
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Gagal menyetujui antrean.');
+        } finally {
+            setSaving(false);
+        }
+    };
+
     const stateTone = (state: string) =>
         state === 'disetujui' ? 'bg-[#e3f4ea] text-[#2f9e63]' : state === 'ditolak' ? 'bg-[#fdeaea] text-[#c2413a]' : 'bg-[#fdf3dd] text-[#b07818]';
 
@@ -116,8 +183,9 @@ export default function AdminModeration({ policies, flags, counts }: { policies:
                             <span className="rounded-full bg-secondary px-2.5 py-1 text-[9px] text-muted-foreground">{policies.length} aturan klasifikasi</span>
                         </div>
                         <h1 className="mt-2.5 text-[30px] font-semibold tracking-[-0.03em]">Moderasi Prompt</h1>
-                        <p className="mt-1 max-w-[300px] text-[12px] leading-6 text-muted-foreground">
-                            Inspeksi otomatis pelanggaran guardrail dan evaluasi risiko prompt inferensi.
+                        <p className="mt-1 max-w-[320px] text-[12px] leading-6 text-muted-foreground">
+                            Inspeksi otomatis pelanggaran guardrail dan evaluasi risiko prompt inferensi. Eskalasi pengulangan: {burst.threshold} kegagalan / {burst.window_minutes} menit,{' '}
+                            {guardrails.length} guardrail pra-inferensi aktif.
                         </p>
                     </div>
 
@@ -137,6 +205,11 @@ export default function AdminModeration({ policies, flags, counts }: { policies:
                             <p className="text-[16px] font-semibold leading-tight text-[#c2413a]">{summary.rejected_today}</p>
                             <p className="text-[8.5px] text-muted-foreground">Prompt</p>
                         </div>
+                        <div className="rounded-[12px] border border-border bg-card px-3 py-2 text-center">
+                            <p className="text-[8.5px] uppercase tracking-wide text-muted-foreground">Ditugaskan</p>
+                            <p className="text-[16px] font-semibold leading-tight">{summary.assigned}</p>
+                            <p className="text-[8.5px] text-muted-foreground">SLA {sla_hours} jam</p>
+                        </div>
                     </div>
                 </div>
 
@@ -152,6 +225,16 @@ export default function AdminModeration({ policies, flags, counts }: { policies:
                                 </h2>
                                 <span className="rounded-full bg-secondary px-2 py-0.5 text-[9px] text-muted-foreground">{filtered.length}</span>
                             </div>
+                            {can_edit && (
+                                <button
+                                    type="button"
+                                    disabled={saving}
+                                    onClick={() => void bulkApprove()}
+                                    className="rounded-full border border-border px-2.5 py-1 text-[9.5px] text-muted-foreground disabled:opacity-50"
+                                >
+                                    Setujui yang tampil
+                                </button>
+                            )}
                             <div className="flex items-center gap-1 rounded-full bg-secondary/70 p-1">
                                 {tabs.map((item) => (
                                     <button
@@ -188,6 +271,7 @@ export default function AdminModeration({ policies, flags, counts }: { policies:
                                         <span className={cn('size-1.5 rounded-full', row.risk === 'tinggi' ? 'bg-[#e8553f]' : row.risk === 'sedang' ? 'bg-[#f5b13d]' : 'bg-[#4cb47e]')} />
                                         <span className={cn('capitalize', severityTone[row.risk])}>{row.risk}</span>
                                     </span>
+                                    {row.overdue && <span className="shrink-0 rounded-full bg-[#fdeaea] px-1.5 py-0.5 text-[8px] font-medium text-[#c2413a]">Lewat SLA</span>}
                                     <span className="hidden shrink-0 text-[9px] text-muted-foreground lg:block">{row.created_at}</span>
                                     <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[8.5px] font-medium', stateTone(row.state))}>{decisionLabel[row.state]}</span>
                                 </button>
@@ -233,8 +317,17 @@ export default function AdminModeration({ policies, flags, counts }: { policies:
                                 <Clock className="ml-auto size-3.5 text-muted-foreground" />
                             </div>
                             <p className="mt-1 text-[9.5px] text-muted-foreground">
-                                {active.created_at} · {active.user}
+                                {active.created_at} · {active.user} · {active.age_hours} jam menunggu
                             </p>
+
+                            {active.prompt_excerpt && (
+                                <>
+                                    <p className="mt-4 text-[8.5px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">Cuplikan Prompt (ter-redaksi)</p>
+                                    <div className="mt-2 rounded-[10px] bg-[#f7f6f9] p-3 font-mono text-[9px] leading-4 text-[#4b4b56]">
+                                        {active.prompt_excerpt}
+                                    </div>
+                                </>
+                            )}
 
                             <p className="mt-4 text-[8.5px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">Pesan Error Provider</p>
                             <div className="mt-2 rounded-[10px] bg-[#f7f6f9] p-3 text-[10px] leading-5 text-[#4b4b56]">
@@ -260,6 +353,26 @@ export default function AdminModeration({ policies, flags, counts }: { policies:
                                 </p>
                             </div>
 
+                            <div className="mt-3 flex items-center justify-between rounded-[10px] border border-border px-3 py-2 text-[9px] text-muted-foreground">
+                                <span>
+                                    Penanggung jawab: <span className="font-medium text-foreground">{active.assignee ?? 'Belum ditugaskan'}</span>
+                                </span>
+                                <button
+                                    type="button"
+                                    disabled={saving || !can_edit}
+                                    onClick={() => void assign(active.assignee === null)}
+                                    className="rounded-full border border-border px-2 py-0.5 text-[8.5px] disabled:opacity-40"
+                                >
+                                    {active.assignee === null ? 'Ambil tugas' : 'Lepas'}
+                                </button>
+                            </div>
+
+                            {(active.reviewed_at || active.reviewed_by) && (
+                                <p className="mt-2 text-[8.5px] text-muted-foreground">
+                                    Ditinjau {active.reviewed_at ?? '-'} oleh {active.reviewed_by ?? 'Sistem'}.
+                                </p>
+                            )}
+
                             <p className="mt-3 text-[9px] text-muted-foreground">Alasan Penolakan (bila ditolak):</p>
                             <div className="relative mt-1">
                                 <select
@@ -279,7 +392,7 @@ export default function AdminModeration({ policies, flags, counts }: { policies:
                             <div className="mt-4 flex items-center gap-2">
                                 <button
                                     type="button"
-                                    disabled={saving}
+                                    disabled={saving || !can_edit}
                                     onClick={() => void decide('disetujui')}
                                     className="inline-flex flex-1 items-center justify-center gap-1 rounded-full bg-[#e3f4ea] py-2 text-[10px] font-medium text-[#2f9e63] disabled:opacity-50"
                                 >
@@ -288,7 +401,7 @@ export default function AdminModeration({ policies, flags, counts }: { policies:
                                 </button>
                                 <button
                                     type="button"
-                                    disabled={saving}
+                                    disabled={saving || !can_edit}
                                     onClick={() => void decide('perlu_tinjau')}
                                     className="inline-flex flex-1 items-center justify-center gap-1 rounded-full bg-[#fdf3dd] py-2 text-[10px] font-medium text-[#b07818] disabled:opacity-50"
                                 >
@@ -297,7 +410,7 @@ export default function AdminModeration({ policies, flags, counts }: { policies:
                                 </button>
                                 <button
                                     type="button"
-                                    disabled={saving}
+                                    disabled={saving || !can_edit}
                                     onClick={() => void decide('ditolak')}
                                     className="inline-flex flex-1 items-center justify-center gap-1 rounded-full bg-[#e8553f] py-2 text-[10px] font-medium text-white disabled:opacity-50"
                                 >

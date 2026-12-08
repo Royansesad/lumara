@@ -70,11 +70,140 @@ const steps = [
     { n: '3', title: 'Mulai membuat', body: 'Dapatkan output cerdas dengan konteks proyek terintegrasi.' },
 ];
 
+type PreviewTab = {
+    label: string;
+    file: string;
+    badge: string;
+    version: string;
+    bullets: { icon: React.ComponentType<{ className?: string }>; tint: string; color: string; title: string; body: string }[];
+};
+
+const previewTabs: PreviewTab[] = [
+    {
+        label: 'Menulis',
+        file: 'Strategi_Go_To_Market_Q3.md',
+        badge: 'Draf Otomatis',
+        version: 'v2.6 Aktif',
+        bullets: [
+            {
+                icon: Zap,
+                tint: 'bg-[#ece7fb]',
+                color: 'text-[#6b4ce6]',
+                title: 'Inferensi 18ms Super Responsif',
+                body: 'Generasi kalimat tanpa jeda, dirancang agar tidak menghambat aliran berpikir kreatif Anda.',
+            },
+            {
+                icon: ShieldCheck,
+                tint: 'bg-[#e3f4ea]',
+                color: 'text-[#2f9e63]',
+                title: 'Privasi Korporat Terjamin',
+                body: 'Data Anda tidak pernah dipakai untuk melatih model publik umum. Enkripsi zero-knowledge standar perbankan.',
+            },
+            {
+                icon: LayersIcon,
+                tint: 'bg-[#fdf1e0]',
+                color: 'text-[#e0913a]',
+                title: 'Ekosistem Konteks Terpadu',
+                body: 'Pindahkan hasil penulisan ke modul kode atau kanvas gambar secara mulus tanpa kehilangan data referensi.',
+            },
+        ],
+    },
+    {
+        label: 'Pemrograman',
+        file: 'billing-gateway.ts',
+        badge: 'Lulus Uji',
+        version: 'v1.4 Aktif',
+        bullets: [
+            {
+                icon: Code2,
+                tint: 'bg-[#e6eefd]',
+                color: 'text-[#3f6ed8]',
+                title: 'Refactor Sadar Konteks',
+                body: 'Ubah satu fungsi, lalu Lumara menyelaraskan tipe, impor, dan uji yang ikut terdampak.',
+            },
+            {
+                icon: ShieldCheck,
+                tint: 'bg-[#e3f4ea]',
+                color: 'text-[#2f9e63]',
+                title: 'Uji & Lint Sebelum Terapkan',
+                body: 'Setiap patch dijalankan di sandbox: 24 uji lulus dan lint bersih sebelum masuk repositori.',
+            },
+            {
+                icon: LayersIcon,
+                tint: 'bg-[#fdf1e0]',
+                color: 'text-[#e0913a]',
+                title: 'Dokumentasi Ikut Terjaga',
+                body: 'Penjelasan arsitektur tersimpan bersama kode dan siap diekspor menjadi dokumen teknis.',
+            },
+        ],
+    },
+    {
+        label: 'Gambar',
+        file: 'kanvas-kampanye-q3.png',
+        badge: 'Render 4K',
+        version: 'v3.1 Aktif',
+        bullets: [
+            {
+                icon: Sparkles,
+                tint: 'bg-[#ece7fb]',
+                color: 'text-[#6b4ce6]',
+                title: 'Prompt Menjadi Kanvas',
+                body: 'Deskripsikan konsep, Lumara menyusun komposisi, pencahayaan, dan palet warna dalam sekali jalan.',
+            },
+            {
+                icon: Zap,
+                tint: 'bg-[#e6eefd]',
+                color: 'text-[#3f6ed8]',
+                title: 'Varian Konsisten',
+                body: 'Ubah gaya atau rasio dengan seed yang sama tanpa kehilangan konsistensi karakter visual.',
+            },
+            {
+                icon: LayersIcon,
+                tint: 'bg-[#e3f4ea]',
+                color: 'text-[#2f9e63]',
+                title: 'Aset Siap Pakai',
+                body: 'Latar transparan, ukuran sosial media, hingga vektor siap unduh dalam satu klik.',
+            },
+        ],
+    },
+    {
+        label: 'Proyek',
+        file: 'Sprint 12 — Peluncuran Q3',
+        badge: '6 Anggota',
+        version: 'v12.0 Aktif',
+        bullets: [
+            {
+                icon: LayoutGrid,
+                tint: 'bg-[#ece7fb]',
+                color: 'text-[#6b4ce6]',
+                title: 'Satu Papan untuk Semua Modul',
+                body: 'Hasil menulis, kode, dan gambar menempel langsung ke tugas proyek yang terkait.',
+            },
+            {
+                icon: CheckCircle2,
+                tint: 'bg-[#e3f4ea]',
+                color: 'text-[#2f9e63]',
+                title: 'Sprint Transparan',
+                body: 'Progres tiap anggota terlihat real-time lengkap dengan ringkasan mingguan otomatis.',
+            },
+            {
+                icon: ShieldCheck,
+                tint: 'bg-[#fdf1e0]',
+                color: 'text-[#e0913a]',
+                title: 'Peran & Izin Rapi',
+                body: 'Batasi akses per divisi dengan RBAC dan simpan jejak audit aktivitas secara lengkap.',
+            },
+        ],
+    },
+];
+
 const plans = [
     {
         label: 'GRATIS',
         name: 'Gratis',
         price: 'Rp 0',
+        priceYearly: 'Rp 0',
+        billedYearly: 'Gratis selamanya, tanpa kartu kredit',
         period: '/ bulan',
         body: 'Cocok untuk eksplorasi mandiri dan mencoba kapabilitas dasar Lumara.',
         features: ['1.000 prompt / bulan', 'Akses Lumara Flash (Latensi standar)', '1 workspace mandiri', 'Dukungan komunitas Discord'],
@@ -85,6 +214,8 @@ const plans = [
         label: 'PAKET PRO',
         name: 'Pro',
         price: 'Rp 99.000',
+        priceYearly: 'Rp 79.000',
+        billedYearly: 'Rp 948.000 / tahun',
         period: '/ bulan',
         body: 'Untuk profesional independen dan pencipta konten dengan beban kerja intensif.',
         features: ['Kuota prompt tak terbatas', 'Akses Assistant v2.6 & Diffusion Ultra', 'Memori proyek tanpa batas', 'Prioritas inferensi cepat 18ms', 'Ekspor format lengkap (Markdown, PDF, DOCX)'],
@@ -95,6 +226,8 @@ const plans = [
         label: 'PAKET TIM',
         name: 'Tim',
         price: 'Rp 249.000',
+        priceYearly: 'Rp 199.000',
+        billedYearly: 'Rp 2.388.000 / pengguna / tahun',
         period: '/ pengguna / bln',
         body: 'Solusi kolaboratif berskala perusahaan dengan keamanan & kendali penuh.',
         features: ['Semua fitur di Paket Pro', 'Ruang kerja kolaborasi multi-anggota', 'Kontrol izin peran (RBAC) & SSO SAML', 'Analitik biaya API & SLA 99,9% Uptime', 'Manajer akun khusus & onboarding privat'],
@@ -151,8 +284,9 @@ const faqs = [
 
 export default function Welcome() {
     const [openFaq, setOpenFaq] = useState(0);
-    const [billing, setBilling] = useState<'monthly' | 'yearly'>('yearly');
+    const [billing, setBilling] = useState<'monthly' | 'yearly'>('monthly');
     const [tab, setTab] = useState('Menulis');
+    const activeTab = previewTabs.find((item) => item.label === tab) ?? previewTabs[0];
 
     return (
         <>
@@ -564,7 +698,7 @@ export default function Welcome() {
                                 </div>
 
                                 {/* Always on */}
-                                <div className="flex items-center gap-6 rounded-[20px] bg-[#14141a] p-8 text-white lg:col-span-2">
+                                <div className="flex flex-col items-start gap-5 rounded-[20px] bg-[#14141a] p-8 text-white sm:flex-row sm:items-center">
                                     <span className="relative grid size-14 shrink-0 place-items-center rounded-[16px] bg-[#7c5cff]">
                                         <Play className="size-5 fill-white text-white" />
                                         <span className="absolute -bottom-1 -right-1 size-3.5 rounded-full border-2 border-[#14141a] bg-[#4cc38a]" />
@@ -600,13 +734,13 @@ export default function Welcome() {
                                         <div className="flex items-center gap-3">
                                             <span
                                                 className={cn(
-                                                    'grid size-11 shrink-0 place-items-center rounded-full text-[15px] font-semibold',
+                                                    'grid size-12 shrink-0 place-items-center rounded-full text-[15px] font-semibold',
                                                     index === 0 ? 'bg-[#14141a] text-white' : 'border border-[#e6e4ea] bg-white text-[#14141a]',
                                                 )}
                                             >
                                                 {step.n}
                                             </span>
-                                            {index < steps.length - 1 && <span className="hidden h-px flex-1 bg-[#e6e4ea] md:block" />}
+                                            {index < steps.length - 0 && <span className="hidden h-px flex-1 bg-[#e6e4ea] md:block" />}
                                         </div>
                                         <p className="mt-5 text-[18px] font-semibold tracking-[-0.02em]">{step.title}</p>
                                         <p className="mt-2 text-[13px] leading-6 text-[#6d6d78]">{step.body}</p>
@@ -634,7 +768,7 @@ export default function Welcome() {
 
                             <div className="mt-7 flex justify-center">
                                 <div className="inline-flex items-center gap-1 rounded-full border border-[#ececf1] bg-white p-1.5">
-                                    {['Menulis', 'Pemrograman', 'Gambar', 'Proyek'].map((item) => (
+                                    {previewTabs.map(({ label: item }) => (
                                         <button
                                             key={item}
                                             type="button"
@@ -654,66 +788,25 @@ export default function Welcome() {
                                 <div className="rounded-[14px] bg-[#f6f5f8] p-4">
                                     <div className="flex flex-wrap items-center gap-2">
                                         <span className="size-1.5 rounded-full bg-[#7c5cff]" />
-                                        <p className="text-[10.5px] font-medium">Strategi_Go_To_Market_Q3.md</p>
-                                        <span className="rounded-md bg-[#eae8ef] px-2 py-0.5 text-[9px] text-[#6d6d78]">Draf Otomatis</span>
+                                        <p className="text-[10.5px] font-medium">{activeTab.file}</p>
+                                        <span className="rounded-md bg-[#eae8ef] px-2 py-0.5 text-[9px] text-[#6d6d78]">{activeTab.badge}</span>
                                         <span className="ml-auto flex items-center gap-1 text-[9px] font-medium text-[#2f9e63]">
                                             <CheckCircle2 className="size-2.5" />
                                             Tersimpan
                                         </span>
-                                        <span className="rounded-md bg-[#e9e4fb] px-2 py-0.5 text-[9px] font-medium text-[#5b3fc9]">v2.6 Aktif</span>
+                                        <span className="rounded-md bg-[#e9e4fb] px-2 py-0.5 text-[9px] font-medium text-[#5b3fc9]">{activeTab.version}</span>
                                     </div>
 
-                                    <div className="mt-3 rounded-[10px] bg-white p-5">
-                                        <p className="text-[15px] font-semibold tracking-[-0.02em]">1. Ringkasan Eksekutif &amp; Target Pertumbuhan</p>
-                                        <p className="mt-2.5 text-[11px] leading-5 text-[#4b4b56]">
-                                            Lumara AI menargetkan penetrasi 45% di segmen pasar korporat menengah pada kuartal ketiga. Melalui pipeline AI
-                                            yang disesuaikan dengan regulasi data lokal Indonesia, model mengedepankan latensi rendah dan pemenuhan standar
-                                            enkripsi end-to-end.
-                                        </p>
-                                        <p className="mt-2.5 border-l-2 border-[#7c5cff] bg-[#f7f5fd] px-3 py-2 text-[11px] leading-5 text-[#3f3f49]">
-                                            <TrendingUp className="mr-1 inline size-3 text-[#6b4ce6]" />
-                                            <span className="font-semibold">Saran Lumara Copilot:</span> Sertakan perbandingan rasio konversi organik versus
-                                            kampanye multi-saluran untuk melengkapi matriks audiens eksekutif.
-                                        </p>
-                                        <div className="mt-3 flex flex-wrap items-center gap-2">
-                                            <span className="inline-flex items-center gap-1 rounded-full bg-[#f2f0f6] px-2.5 py-1 text-[9px] text-[#5c5c69]">
-                                                <Check className="size-2.5 text-[#2f9e63]" />
-                                                1.420 kata
-                                            </span>
-                                            <span className="inline-flex items-center gap-1 rounded-full bg-[#eef2fb] px-2.5 py-1 text-[9px] text-[#3f6ed8]">
-                                                <BadgeCheck className="size-2.5" />
-                                                Skor Keterbacaan: 94/100
-                                            </span>
-                                            <span className="inline-flex items-center gap-1 rounded-full bg-[#f7f0fd] px-2.5 py-1 text-[9px] text-[#7a4fbf]">
-                                                <span className="text-[8px] font-semibold">A</span>
-                                                Tatas Bahasa Baku ID
-                                            </span>
-                                        </div>
-                                    </div>
+                                    {activeTab.label === 'Menulis' && <WritingPreview />}
+                                    {activeTab.label === 'Pemrograman' && <CodePreview />}
+                                    {activeTab.label === 'Gambar' && <ImagePreview />}
+                                    {activeTab.label === 'Proyek' && <ProjectPreview />}
                                 </div>
 
                                 <div className="space-y-6 lg:pl-2">
-                                    <FeatureBullet
-                                        icon={Zap}
-                                        tint="bg-[#ece7fb]"
-                                        color="text-[#6b4ce6]"
-                                        title="Inferensi 18ms Super Responsif"
-                                        body="Generasi kalimat tanpa jeda, dirancang agar tidak menghambat aliran berpikir kreatif Anda."
-                                    />
-                                    <FeatureBullet
-                                        icon={ShieldCheck}
-                                        tint="bg-[#e3f4ea]"
-                                        color="text-[#2f9e63]"
-                                        title="Privasi Korporat Terjamin"
-                                        body="Data Anda tidak pernah dipakai untuk melatih model publik umum. Enkripsi zero-knowledge standar perbankan."
-                                    />
-                                    <FeatureBullet
-                                        icon={LayersIcon}
-                                        tint="bg-[#fdf1e0]"
-                                        color="text-[#e0913a]"
-                                        title="Ekosistem Konteks Terpadu"
-                                        body="Pindahkan hasil penulisan ke modul kode atau kanvas gambar secara mulus tanpa kehilangan data referensi."
-                                    />
+                                    {activeTab.bullets.map((bullet) => (
+                                        <FeatureBullet key={bullet.title} {...bullet} />
+                                    ))}
                                 </div>
                             </div>
                         </div>
@@ -767,9 +860,18 @@ export default function Welcome() {
                                             {plan.label}
                                         </p>
                                         <div className="mt-3 flex flex-wrap items-end gap-1.5">
-                                            <span className="text-[38px] font-semibold tracking-[-0.03em]">{plan.price}</span>
+                                            <span className="text-[38px] font-semibold tracking-[-0.03em]">
+                                                {billing === 'yearly' ? plan.priceYearly : plan.price}
+                                            </span>
                                             <span className="pb-1 text-[12px] text-[#7a7a85]">{plan.period}</span>
                                         </div>
+                                        <p className="mt-1 text-[10.5px] leading-5 text-[#8a8a95]">
+                                            {plan.name === 'Gratis'
+                                                ? plan.billedYearly
+                                                : billing === 'yearly'
+                                                  ? `Ditagih ${plan.billedYearly} · hemat 20%`
+                                                  : 'Ditagih bulanan, batalkan kapan saja'}
+                                        </p>
                                         <p className="mt-2 text-[12.5px] leading-6 text-[#6d6d78]">{plan.body}</p>
 
                                         <ul className="mt-5 space-y-3">
@@ -1020,6 +1122,186 @@ function UserIcon({ className }: { className?: string }) {
             <path d="M4.5 20c1.2-3.6 4-5.5 7.5-5.5s6.3 1.9 7.5 5.5" strokeLinecap="round" />
             <circle cx="12" cy="12" r="9" />
         </svg>
+    );
+}
+
+function WritingPreview() {
+    return (
+        <div className="mt-3 rounded-[12px] bg-white p-5">
+            <p className="text-[15px] font-semibold tracking-[-0.02em]">1. Ringkasan Eksekutif &amp; Target Pertumbuhan</p>
+            <p className="mt-2.5 text-[11px] leading-5 text-[#4b4b56]">
+                Lumara AI menargetkan penetrasi 45% di segmen pasar korporat menengah pada kuartal ketiga. Melalui pipeline AI yang disesuaikan
+                dengan regulasi data lokal Indonesia, model mengedepankan latensi rendah dan pemenuhan standar enkripsi end-to-end.
+            </p>
+            <p className="mt-2.5 border-l-2 border-[#7c5cff] bg-[#f7f5fd] px-3 py-2 text-[11px] leading-5 text-[#3f3f49]">
+                <TrendingUp className="mr-1 inline size-3 text-[#6b4ce6]" />
+                <span className="font-semibold">Saran Lumara Copilot:</span> Sertakan perbandingan rasio konversi organik versus kampanye
+                multi-saluran untuk melengkapi matriks audiens eksekutif.
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#f2f0f6] px-2.5 py-1 text-[9px] text-[#5c5c69]">
+                    <Check className="size-2.5 text-[#2f9e63]" />
+                    1.420 kata
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#eef2fb] px-2.5 py-1 text-[9px] text-[#3f6ed8]">
+                    <BadgeCheck className="size-2.5" />
+                    Skor Keterbacaan: 94/100
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#f7f0fd] px-2.5 py-1 text-[9px] text-[#7a4fbf]">
+                    <span className="text-[8px] font-semibold">A</span>
+                    Tatas Bahasa Baku ID
+                </span>
+            </div>
+        </div>
+    );
+}
+
+function CodePreview() {
+    return (
+        <div className="mt-3 rounded-[12px] bg-white p-5">
+            <div className="flex items-center justify-between gap-2">
+                <p className="text-[15px] font-semibold tracking-[-0.02em]">billing-gateway.ts</p>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#e3f4ea] px-2.5 py-1 text-[9px] font-medium text-[#2f9e63]">
+                    <Check className="size-2.5" />
+                    24 uji lulus
+                </span>
+            </div>
+            <pre className="mt-3 overflow-x-auto rounded-[8px] bg-[#14141a] p-4 font-mono text-[10.5px] leading-5 text-[#e6e6ea]">{`export async function tagihInvoice(ref: string) {
+  const faktur = await gateway.ambil(ref);
+
+  if (faktur.status !== "lunas") {
+    await gateway.kirimUlang(ref);
+  }
+
+  return faktur;
+}`}</pre>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#f2f0f6] px-2.5 py-1 text-[9px] text-[#5c5c69]">
+                    <Check className="size-2.5 text-[#2f9e63]" />
+                    Coverage 96%
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#eef2fb] px-2.5 py-1 text-[9px] text-[#3f6ed8]">
+                    <BadgeCheck className="size-2.5" />
+                    Lint bersih
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#f7f0fd] px-2.5 py-1 text-[9px] text-[#7a4fbf]">
+                    <Code2 className="size-2.5" />
+                    0 error tipe
+                </span>
+            </div>
+            <p className="mt-3 border-l-2 border-[#7c5cff] bg-[#f7f5fd] px-3 py-2 text-[11px] leading-5 text-[#3f3f49]">
+                <TrendingUp className="mr-1 inline size-3 text-[#6b4ce6]" />
+                <span className="font-semibold">Saran Lumara Copilot:</span> Bungkus <span className="font-mono text-[10px]">kirimUlang</span> dengan retry
+                berjenjang supaya kegagalan gateway tidak menggandakan tagihan.
+            </p>
+        </div>
+    );
+}
+
+function ImagePreview() {
+    return (
+        <div className="mt-3 rounded-[12px] bg-white p-5">
+            <div className="flex items-center justify-between gap-2">
+                <p className="text-[15px] font-semibold tracking-[-0.02em]">kanvas-kampanye-q3.png</p>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#e9e4fb] px-2.5 py-1 text-[9px] font-medium text-[#5b3fc9]">
+                    <Sparkles className="size-2.5" />
+                    Render 4K
+                </span>
+            </div>
+
+            <div className="relative mt-3 aspect-[16/9] overflow-hidden rounded-[10px] bg-[linear-gradient(135deg,#ece7fb,#f7e7f0_45%,#e3f4ea)]">
+                <div className="absolute inset-0 grid place-items-center">
+                    <span className="grid size-11 place-items-center rounded-full bg-white/70 text-[#6b4ce6]">
+                        <Sparkles className="size-5" />
+                    </span>
+                </div>
+                <span className="absolute left-3 top-3 rounded-full bg-white/85 px-2 py-0.5 text-[9px] font-medium text-[#14141a]">Varian 3 dari 4</span>
+                <span className="absolute bottom-3 left-3 rounded-full bg-[#14141a]/80 px-2 py-0.5 text-[9px] font-medium text-white">2048 × 1152 · PNG</span>
+            </div>
+
+            <div className="mt-3 flex items-center gap-2 rounded-full bg-[#f6f5f8] px-3.5 py-2">
+                <Sparkles className="size-3.5 shrink-0 text-[#6b4ce6]" />
+                <p className="min-w-0 flex-1 truncate text-[10.5px] text-[#4b4b56]">Kapal layar senja, cat air lembut, palet ungu–emas</p>
+                <span className="shrink-0 rounded-full bg-[#14141a] px-3 py-1 text-[9px] font-medium text-white">Buat</span>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-[#f2f0f6] px-2.5 py-1 text-[9px] text-[#5c5c69]">4 varian</span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#e3f4ea] px-2.5 py-1 text-[9px] text-[#2f9e63]">
+                    <Check className="size-2.5" />
+                    Latar transparan
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#eef2fb] px-2.5 py-1 text-[9px] text-[#3f6ed8]">
+                    <LayersIcon className="size-2.5" />
+                    Vektor siap unduh
+                </span>
+            </div>
+        </div>
+    );
+}
+
+const projectTasks = [
+    {
+        title: 'Ringkasan eksekutif Q3',
+        meta: 'Menulis · 2 jam lalu',
+        state: 'Selesai',
+        tone: 'bg-[#e3f4ea] text-[#2f9e63]',
+        done: true,
+    },
+    {
+        title: 'Refactor gateway tagihan',
+        meta: 'Pemrograman · 4 jam lalu',
+        state: 'Ditinjau',
+        tone: 'bg-[#e6eefd] text-[#3f6ed8]',
+        done: false,
+    },
+    {
+        title: 'Aset kampanye rasio 16:9',
+        meta: 'Gambar · kemarin',
+        state: 'Berjalan',
+        tone: 'bg-[#fdf1e0] text-[#e0913a]',
+        done: false,
+    },
+];
+
+function ProjectPreview() {
+    return (
+        <div className="mt-3 rounded-[12px] bg-white p-5">
+            <div className="flex items-center justify-between gap-2">
+                <p className="text-[15px] font-semibold tracking-[-0.02em]">Sprint 12 — Peluncuran Q3</p>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#f2f0f6] px-2.5 py-1 text-[9px] font-medium text-[#5c5c69]">6 Anggota</span>
+            </div>
+
+            <div className="mt-3 space-y-2">
+                {projectTasks.map((task) => (
+                    <div key={task.title} className="flex items-center gap-2.5 rounded-[10px] border border-[#f0eef2] px-3 py-2.5">
+                        <span
+                            className={cn(
+                                'grid size-5 shrink-0 place-items-center rounded-full',
+                                task.done ? 'bg-[#2f9e63] text-white' : 'border border-[#dcdae4] text-transparent',
+                            )}
+                        >
+                            <Check className="size-3" />
+                        </span>
+                        <div className="min-w-0 flex-1 leading-tight">
+                            <p className={cn('truncate text-[11px] font-medium', task.done && 'text-[#8a8a95] line-through')}>{task.title}</p>
+                            <p className="mt-0.5 text-[9px] text-[#8a8a95]">{task.meta}</p>
+                        </div>
+                        <span className={cn('shrink-0 rounded-full px-2 py-1 text-[9px] font-medium', task.tone)}>{task.state}</span>
+                    </div>
+                ))}
+            </div>
+
+            <div className="mt-3 rounded-[10px] bg-[#f6f5f8] px-3 py-2.5">
+                <div className="flex items-center justify-between text-[9.5px] text-[#6d6d78]">
+                    <span>Progres sprint</span>
+                    <span className="font-medium text-[#14141a]">18 / 24 tugas</span>
+                </div>
+                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#e6e4ee]">
+                    <div className="h-full w-3/4 rounded-full bg-[#7c5cff]" />
+                </div>
+            </div>
+        </div>
     );
 }
 

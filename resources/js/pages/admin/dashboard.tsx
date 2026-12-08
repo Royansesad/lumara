@@ -101,7 +101,7 @@ export default function AdminDashboard({ metrics, distribution, modelHealth, rea
                         </div>
 
                         <Link href="/admin/penagihan" className="flex flex-wrap items-center gap-4 rounded-[16px] bg-[#ded4fb] px-5 py-4 transition hover:bg-[#d6caf9]">
-                            <span className="rounded-full bg-white/70 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] text-[#4b2fb5]">Pro</span>
+                            <span className="rounded-full bg-white/70 dark:bg-white/15 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] text-[#4b2fb5]">Pro</span>
                             <div className="min-w-0 flex-1">
                                 <p className="text-[11px] text-[#4b2fb5]">Optimalkan dengan Lumara</p>
                                 <p className="text-[19px] font-semibold leading-tight tracking-[-0.02em] text-[#2b1d63]">
@@ -284,7 +284,7 @@ export default function AdminDashboard({ metrics, distribution, modelHealth, rea
                                     <div key={row.model} className="flex items-center gap-2 text-[10.5px]">
                                         <span className="min-w-0 flex-1 truncate">{row.model}</span>
                                         <span className="text-muted-foreground">{row.total} panggilan</span>
-                                        <span className={cn('pill px-1.5 py-0.5 text-[8.5px]', row.error_rate > 20 ? 'bg-rose text-destructive' : 'bg-mint text-emerald-700')}>
+                                        <span className={cn('pill px-1.5 py-0.5 text-[8.5px]', row.error_rate > 20 ? 'bg-rose text-destructive' : 'bg-mint text-emerald-700 dark:text-emerald-300')}>
                                             {row.error_rate}% galat
                                         </span>
                                         <span className="w-14 text-right text-muted-foreground">{row.latency_ms} ms</span>
@@ -298,7 +298,7 @@ export default function AdminDashboard({ metrics, distribution, modelHealth, rea
                                     <span
                                         key={item.label}
                                         title={item.detail}
-                                        className={cn('pill px-2 py-0.5 text-[9px]', item.ready ? 'bg-mint text-emerald-700' : 'bg-rose text-destructive')}
+                                        className={cn('pill px-2 py-0.5 text-[9px]', item.ready ? 'bg-mint text-emerald-700 dark:text-emerald-300' : 'bg-rose text-destructive')}
                                     >
                                         {item.label}
                                     </span>

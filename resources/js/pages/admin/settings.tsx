@@ -301,7 +301,7 @@ export default function AdminSettings({ roles, users, activity, activityFilters,
                         </div>
 
                         <div className="flex items-center gap-3 rounded-[16px] bg-[#f4f2f6] p-4">
-                            <span className="grid size-9 place-items-center rounded-[6px] bg-white">
+                            <span className="grid size-9 place-items-center rounded-[6px] bg-card">
                                 <ShieldCheck className="size-4 text-muted-foreground" />
                             </span>
                             <div className="min-w-0 flex-1">
@@ -313,7 +313,7 @@ export default function AdminSettings({ roles, users, activity, activityFilters,
                                 role="switch"
                                 aria-checked={twoFactor}
                                 onClick={() => void toggleTwoFactor()}
-                                className={cn('relative h-6 w-11 shrink-0 rounded-full transition', twoFactor ? 'bg-[#14141a] dark:bg-white' : 'bg-border')}
+                                className={cn('relative h-6 w-11 shrink-0 rounded-full transition', twoFactor ? 'bg-ink dark:bg-white' : 'bg-border')}
                             >
                                 <span className={cn('absolute top-0.5 size-5 rounded-full bg-white shadow-sm transition-all dark:bg-[#14141a]', twoFactor ? 'left-[22px]' : 'left-0.5')} />
                             </button>
@@ -443,7 +443,7 @@ export default function AdminSettings({ roles, users, activity, activityFilters,
                             <button
                                 type="button"
                                 onClick={() => setTransferOpen(true)}
-                                className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[#e9bcb8] bg-white px-3.5 py-2 text-[10px] font-medium text-[#c2413a]"
+                                className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[#e9bcb8] bg-card px-3.5 py-2 text-[10px] font-medium text-[#c2413a]"
                             >
                                 <SquareArrowOutUpRight className="size-3" />
                                 Alihkan kepemilikan workspace

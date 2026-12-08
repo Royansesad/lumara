@@ -566,3 +566,149 @@ html[data-editor-font='mono'] .lumara-code pre code,
 html[data-editor-font='mono'] textarea {
     font-family: ui-monospace, 'SFMono-Regular', 'Consolas', monospace;
 }
+
+/* ---------------------------------------------------------------
+   Admin — pemetaan mode gelap
+   Halaman admin memakai banyak warna hex terang langsung (permukaan,
+   teks, lencana). Saat .dark aktif, lapisan ini memetakannya ke token
+   tema supaya tidak ada teks gelap di atas latar gelap atau panel
+   putih menyala. Tidak menyentuh varian hover:/dark:.
+---------------------------------------------------------------- */
+.dark .admin-shell :where(
+    .bg-\[\#f7f6f9\],
+    .bg-\[\#f4f2f6\],
+    .bg-\[\#f5f4f7\],
+    .bg-\[\#f6f4fb\],
+    .bg-\[\#f7f5fd\],
+    .bg-\[\#f1f0f4\],
+    .bg-\[\#f0eef4\],
+    .bg-\[\#eef1f8\],
+    .bg-\[\#ececf1\]
+) {
+    background-color: var(--secondary);
+}
+
+.dark .admin-shell :where(
+    .bg-\[\#e6e4ee\],
+    .bg-\[\#d8d6e0\]
+) {
+    background-color: var(--border);
+}
+
+.dark .admin-shell :where(.bg-\[\#14141a\], .bg-\[\#14151b\]) {
+    background-color: #26262e;
+}
+
+/* Aksen violet */
+.dark .admin-shell :where(
+    .bg-\[\#efe9fd\],
+    .bg-\[\#efe7fd\],
+    .bg-\[\#ece7fb\],
+    .bg-\[\#e6e9fd\],
+    .bg-\[\#e8e1fb\],
+    .bg-\[\#e6e1fb\],
+    .bg-\[\#ded4fb\],
+    .bg-\[\#d6caf9\],
+    .bg-\[\#dcd5fb\]
+) {
+    background-color: var(--accent);
+}
+
+.dark .admin-shell :where(
+    .text-\[\#5b3fc9\],
+    .text-\[\#4b2fb5\],
+    .text-\[\#5b6bd8\],
+    .text-\[\#2b1d63\]
+) {
+    color: var(--accent-foreground);
+}
+
+/* Sukses */
+.dark .admin-shell :where(
+    .bg-\[\#e3f4ea\],
+    .bg-\[\#e0f4ea\],
+    .bg-\[\#e9f7ef\],
+    .bg-\[\#f2fbf6\],
+    .bg-\[\#dff3e6\],
+    .bg-\[\#dff3ea\]
+) {
+    background-color: #12291f;
+}
+
+.dark .admin-shell :where(
+    .text-\[\#2f9e63\],
+    .text-\[\#7fb99a\]
+) {
+    color: #6fdaa3;
+}
+
+.dark .admin-shell :where(.border-\[\#cfe8da\]) {
+    border-color: #24503c;
+}
+
+/* Bahaya */
+.dark .admin-shell :where(
+    .bg-\[\#fdeaea\],
+    .bg-\[\#fdf1f0\],
+    .bg-\[\#f8d7d5\]
+) {
+    background-color: #331a1a;
+}
+
+.dark .admin-shell :where(
+    .text-\[\#c2413a\],
+    .text-\[\#e8553f\],
+    .text-\[\#d9534f\],
+    .text-\[\#8a5f5c\],
+    .text-\[\#7a5b58\]
+) {
+    color: #ff9187;
+}
+
+.dark .admin-shell :where(.border-\[\#f0c9c6\], .border-\[\#e9bcb8\]) {
+    border-color: #5b2b29;
+}
+
+/* Peringatan */
+.dark .admin-shell :where(
+    .bg-\[\#fdf3dd\],
+    .bg-\[\#fdf1dc\],
+    .bg-\[\#fdf3e2\],
+    .bg-\[\#fdeede\]
+) {
+    background-color: #33260f;
+}
+
+.dark .admin-shell :where(.text-\[\#b07818\], .text-\[\#8a5a12\]) {
+    color: #f0c070;
+}
+
+.dark .admin-shell :where(.border-\[\#f0d9ae\]) {
+    border-color: #5b451c;
+}
+
+/* Info */
+.dark .admin-shell :where(.bg-\[\#e3ecfb\]) {
+    background-color: #16202f;
+}
+
+/* Teks netral terang */
+.dark .admin-shell :where(
+    .text-\[\#4b4b56\],
+    .text-\[\#3f3f49\],
+    .text-\[\#5c5c69\],
+    .text-\[\#6d6d78\]
+) {
+    color: var(--muted-foreground);
+}
+
+/* Tint permukaan untuk mode gelap (dipakai lencana & kartu statistik).
+   Dibatasi ke .admin-shell agar halaman pengguna tidak ikut berubah. */
+.dark .admin-shell {
+    --color-violet-soft: #241f45;
+    --color-peach: #33261b;
+    --color-mint: #14291f;
+    --color-sky: #16233a;
+    --color-rose: #331a20;
+    --color-sand: #2a251e;
+}

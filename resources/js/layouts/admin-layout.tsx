@@ -15,8 +15,8 @@ export default function AdminLayout({ children }: PropsWithChildren) {
     const [search, setSearch] = useState('');
 
     return (
-        <div className="min-h-screen bg-[#ececee] p-2 lg:p-3 dark:bg-[#08080a]">
-            <div className="mx-auto flex min-h-[calc(100vh-24px)] max-w-[1560px] overflow-hidden rounded-[20px] border border-border bg-card shadow-[0_30px_80px_-60px_rgba(17,17,19,0.5)]">
+        <div className="admin-shell h-dvh overflow-hidden bg-[#ececee] p-2 lg:p-3 dark:bg-[#08080a]">
+            <div className="mx-auto flex h-full max-w-[1560px] overflow-hidden rounded-[20px] border border-border bg-card shadow-[0_30px_80px_-60px_rgba(17,17,19,0.5)]">
                 <div className="hidden lg:block">
                     <AdminSidebar />
                 </div>
@@ -70,7 +70,9 @@ export default function AdminLayout({ children }: PropsWithChildren) {
                         </div>
                     </header>
 
-                    <main className="flex-1 px-4 py-5 lg:px-7 lg:py-6">{children}</main>
+                    <main scroll-region="" className="min-h-0 flex-1 overflow-y-auto px-4 py-5 lg:px-7 lg:py-6">
+                        {children}
+                    </main>
                 </div>
             </div>
 

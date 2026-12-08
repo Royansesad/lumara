@@ -180,7 +180,7 @@ export default function AdminApi({ baseUrl, tokens, usage, endpoints, total_requ
                                         </div>
                                     </div>
                                     <div className="mt-1.5 flex flex-wrap items-center gap-3">
-                                        <code className="rounded bg-white px-2 py-0.5 font-mono text-[9.5px]">
+                                        <code className="rounded bg-secondary px-2 py-0.5 font-mono text-[9.5px] dark:bg-white/10">
                                             {token.prefix}••••••••••••{token.last_four}
                                         </code>
                                         <span className="text-[8.5px] text-muted-foreground">Dibuat {token.created_at ?? '-'}</span>
@@ -218,7 +218,7 @@ export default function AdminApi({ baseUrl, tokens, usage, endpoints, total_requ
                                 <p className="text-[10.5px] font-semibold">{usage.percent}%</p>
                             </div>
                             <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#e6e4ee]">
-                                <div className="h-full rounded-full bg-[#14141a] dark:bg-white" style={{ width: `${usage.percent}%` }} />
+                                <div className="h-full rounded-full bg-ink dark:bg-white" style={{ width: `${usage.percent}%` }} />
                             </div>
                             <p className="mt-2 text-[9px] text-muted-foreground">
                                 {formatNumber(usage.used)} / {formatNumber(usage.limit)} token
@@ -272,7 +272,7 @@ export default function AdminApi({ baseUrl, tokens, usage, endpoints, total_requ
                                         </span>
                                     </div>
                                     <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#f0eef4]">
-                                        <div className="h-full rounded-full bg-[#14141a] dark:bg-white" style={{ width: `${endpoint.percent}%` }} />
+                                        <div className="h-full rounded-full bg-ink dark:bg-white" style={{ width: `${endpoint.percent}%` }} />
                                     </div>
                                 </div>
                             ))}

@@ -261,7 +261,7 @@ export default function AdminModeration({ policies, guardrails, flags, counts, s
                                         setActiveId(row.id);
                                         setReason(row.note ?? rejectionReasons[0]);
                                     }}
-                                    className={cn('flex w-full items-center gap-2 border-b border-white px-3 py-2.5 text-left transition last:border-0', active?.id === row.id ? 'bg-white shadow-sm' : 'hover:bg-white/60')}
+                                    className={cn('flex w-full items-center gap-2 border-b border-border/60 px-3 py-2.5 text-left transition last:border-0', active?.id === row.id ? 'bg-card shadow-sm' : 'hover:bg-card/60')}
                                 >
                                     {active?.id === row.id && <span className="h-7 w-0.5 shrink-0 rounded-full bg-[#e8553f]" />}
                                     <span className="font-mono text-[9.5px] font-medium">PRM-{String(row.id).padStart(4, '0')}</span>

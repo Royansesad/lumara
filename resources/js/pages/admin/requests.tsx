@@ -273,7 +273,7 @@ export default function AdminRequests({
                                 Permintaan (req)
                             </span>
                             <span className="flex items-center gap-1.5">
-                                <span className="size-1.5 rounded-full bg-[#14141a]" />
+                                <span className="size-1.5 rounded-full bg-ink dark:bg-white" />
                                 Biaya Harian (Rp)
                             </span>
                         </div>
@@ -289,7 +289,7 @@ export default function AdminRequests({
                             </span>
                             <span className="opacity-0">-</span>
                         </div>
-                        <div className="relative min-w-0 flex-1">
+                        <div className="relative min-w-0 flex-1 text-ink dark:text-white">
                             <svg viewBox="0 0 620 150" className="w-full" preserveAspectRatio="none">
                                 <defs>
                                     <linearGradient id="reqFill" x1="0" y1="0" x2="0" y2="1">
@@ -298,11 +298,11 @@ export default function AdminRequests({
                                     </linearGradient>
                                 </defs>
                                 {[30, 62, 94, 126].map((y) => (
-                                    <line key={y} x1="0" y1={y} x2="620" y2={y} stroke="#f0eef4" strokeWidth="1" />
+                                    <line key={y} x1="0" y1={y} x2="620" y2={y} className="stroke-border" strokeWidth="1" />
                                 ))}
                                 <polygon points={requestArea} fill="url(#reqFill)" />
                                 <polyline points={requestLine} fill="none" stroke="#7c5cff" strokeWidth="2" strokeLinejoin="round" />
-                                <polyline points={costLine} fill="none" stroke="#14141a" strokeWidth="1.6" strokeLinejoin="round" />
+                                <polyline points={costLine} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
                             </svg>
                         </div>
                     </div>

@@ -300,7 +300,7 @@ export default function AdminDocs({ feedback }: { feedback: Feedback }) {
         setTopic(item.topic);
         setSlug(item.slug);
         setQuery('');
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        document.querySelector('[scroll-region]')?.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
     const vote = async (value: 'helpful' | 'not_helpful') => {
@@ -502,7 +502,7 @@ export default function AdminDocs({ feedback }: { feedback: Feedback }) {
                                         type="button"
                                         onClick={() => void vote('not_helpful')}
                                         disabled={voted === article.slug}
-                                        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-white px-3 py-1.5 text-[10px] font-medium text-muted-foreground disabled:opacity-60"
+                                        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-[10px] font-medium text-muted-foreground disabled:opacity-60"
                                     >
                                         <ThumbsDown className="size-3" />
                                         Tidak
@@ -558,7 +558,7 @@ export default function AdminDocs({ feedback }: { feedback: Feedback }) {
                                 <Info className="size-3" />
                                 Perlu panduan teknis khusus?
                             </p>
-                            <Link href="/admin/bantuan" className="mt-2 flex w-full items-center justify-between rounded-full bg-white px-3 py-1.5 text-[9px] font-medium">
+                            <Link href="/admin/bantuan" className="mt-2 flex w-full items-center justify-between rounded-full bg-card px-3 py-1.5 text-[9px] font-medium">
                                 Buka tiket bantuan admin
                                 <ArrowRight className="size-2.5" />
                             </Link>

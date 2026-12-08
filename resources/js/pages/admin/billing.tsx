@@ -132,7 +132,7 @@ export default function AdminBilling({
                     <button
                         type="button"
                         onClick={() => toast.info('Konfigurasi auto-billing belum tersedia pada mode lokal.')}
-                        className="rounded-full bg-white px-3.5 py-1.5 text-[10px] font-medium"
+                        className="rounded-full bg-card px-3.5 py-1.5 text-[10px] font-medium"
                     >
                         Konfigurasi
                     </button>

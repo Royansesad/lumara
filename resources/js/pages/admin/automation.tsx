@@ -232,7 +232,7 @@ export default function AdminAutomation({ automations, actions }: { automations:
                                             onClick={() => void toggle(rule)}
                                             className={cn(
                                                 'relative h-6 w-11 shrink-0 rounded-full transition',
-                                                rule.status === 'aktif' ? 'bg-[#14141a] dark:bg-white' : 'bg-border',
+                                                rule.status === 'aktif' ? 'bg-ink dark:bg-white' : 'bg-border',
                                             )}
                                         >
                                             <span
@@ -258,7 +258,7 @@ export default function AdminAutomation({ automations, actions }: { automations:
                                             <summary className="cursor-pointer text-[9.5px] font-medium text-[#4b4b56]">Riwayat eksekusi ({rule.history.length})</summary>
                                             <div className="mt-2 space-y-1.5">
                                                 {rule.history.map((run) => (
-                                                    <div key={run.id} className="rounded-[8px] bg-white px-2.5 py-1.5 text-[9px]">
+                                                    <div key={run.id} className="rounded-[8px] bg-card px-2.5 py-1.5 text-[9px]">
                                                         <div className="flex flex-wrap items-center gap-2">
                                                             <span
                                                                 className={cn(

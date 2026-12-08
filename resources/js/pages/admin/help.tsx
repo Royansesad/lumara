@@ -296,7 +296,7 @@ export default function AdminHelp({ tickets, status, open_count, priorities }: P
                                 <p className="text-[11px] font-medium">Sarah Kirana</p>
                                 <p className="text-[9.5px] text-muted-foreground">Account Technical Partner · Lumara Jakarta</p>
                             </div>
-                            <a href="mailto:sarah.kirana@lumara.ai" className="rounded-full bg-white px-3 py-1.5 text-[9.5px] font-medium">
+                            <a href="mailto:sarah.kirana@lumara.ai" className="rounded-full bg-card px-3 py-1.5 text-[9.5px] font-medium">
                                 Hubungi Personal
                             </a>
                         </div>

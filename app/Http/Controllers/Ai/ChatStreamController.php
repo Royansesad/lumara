@@ -77,9 +77,9 @@ class ChatStreamController extends Controller
         }
 
         try {
-            $credentials = $ai->credentialsFor($user);
-            $client = $ai->clientFor($user);
             $model = $data['model'] ?? $conversation->model_slug ?? $ai->defaultModel($user);
+            $credentials = $ai->credentialsForModel($user, $model);
+            $client = $ai->clientForCredentials($credentials);
         } catch (AiException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         }
@@ -119,7 +119,7 @@ class ChatStreamController extends Controller
         $payload = array_merge([['role' => 'system', 'content' => $systemPrompt]], $selection['messages']);
         $gemini = $credentials->preset === 'gemini'
             || str_contains($credentials->baseUrl, 'generativelanguage.googleapis.com');
-        $candidates = $this->candidateModels($ai, $user, $model, $gemini);
+        $candidates = $this->candidateModels($ai, $user, $model, $gemini, $credentials->providerId);
 
         $conversationId = $conversation->id;
 
@@ -374,11 +374,11 @@ class ChatStreamController extends Controller
     }
 
     /**
-     * Model pilihan pengguna lalu alternatif dari katalog untuk fallback.
+     * Model pilihan pengguna lalu alternatif dari provider yang sama untuk fallback.
      *
      * @return array<int, string>
      */
-    private function candidateModels(AiManager $ai, User $user, string $primary, bool $gemini): array
+    private function candidateModels(AiManager $ai, User $user, string $primary, bool $gemini, ?int $providerId): array
     {
         $candidates = [$primary];
 
@@ -394,6 +394,11 @@ class ChatStreamController extends Controller
             }
 
             if ($alternative['kind'] !== 'chat' || in_array($alternative['id'], $candidates, true)) {
+                continue;
+            }
+
+            // Model dari provider lain tidak bisa dipakai klien provider ini.
+            if (($alternative['provider_id'] ?? null) !== $providerId) {
                 continue;
             }
 

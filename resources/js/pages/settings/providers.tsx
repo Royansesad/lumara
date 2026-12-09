@@ -41,6 +41,11 @@ export default function ProviderSettings({
             return;
         }
 
+        if (preset === 'cloudflare' && baseUrl.includes('YOUR_ACCOUNT_ID')) {
+            toast.error('Ganti YOUR_ACCOUNT_ID dengan Account ID Cloudflare.');
+            return;
+        }
+
         setBusy(true);
 
         try {
@@ -165,7 +170,7 @@ export default function ProviderSettings({
                 </div>
             </SectionCard>
 
-            <SectionCard title="Tambah provider" description="OpenAI, Google Gemini, OpenRouter, atau endpoint OpenAI-compatible sendiri.">
+            <SectionCard title="Tambah provider" description="OpenAI, Google Gemini, OpenRouter, Cloudflare Workers AI, Groq, DeepSeek, Mistral, xAI, Together AI, atau endpoint OpenAI-compatible sendiri.">
                 <div className="grid gap-3 sm:grid-cols-2">
                     <label className="text-[11px] text-muted-foreground">
                         Preset
@@ -186,9 +191,14 @@ export default function ProviderSettings({
                             Gunakan <code className="rounded bg-secondary px-1 py-0.5 font-mono">https://generativelanguage.googleapis.com/v1beta/openai</code> agar chat dan generator gambar Gemini aktif. Model gambar yang didukung: gemini-2.5-flash-image, gemini-3-pro-image-preview.
                         </p>
                     )}
+                    {preset === 'cloudflare' && (
+                        <p className="text-[10.5px] leading-5 text-muted-foreground sm:col-span-2">
+                            Ganti <code className="rounded bg-secondary px-1 py-0.5 font-mono">YOUR_ACCOUNT_ID</code> dengan Account ID Cloudflare. Kunci API harus punya izin Workers AI.
+                        </p>
+                    )}
                     <label className="text-[11px] text-muted-foreground sm:col-span-2">
                         API key
-                        <input value={apiKey} onChange={(event) => setApiKey(event.target.value)} type="password" placeholder={preset === 'gemini' ? 'AIza...' : 'sk-...'} className="mt-1 h-10 w-full rounded-xl border border-border/70 bg-card px-3 font-mono text-[12px] outline-none" />
+                        <input value={apiKey} onChange={(event) => setApiKey(event.target.value)} type="password" placeholder={preset === 'gemini' ? 'AIza...' : preset === 'cloudflare' ? 'cf-token...' : 'sk-...'} className="mt-1 h-10 w-full rounded-xl border border-border/70 bg-card px-3 font-mono text-[12px] outline-none" />
                     </label>
                 </div>
 

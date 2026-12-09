@@ -158,6 +158,61 @@ it('skips agent models when falling back', function () {
     expect($conversation->fresh()->status)->toBe('selesai');
 });
 
+it('sends the selected model to the provider that owns it', function () {
+    $user = User::factory()->create();
+    chatStreamProvider($user);
+
+    AiProvider::create([
+        'user_id' => $user->id,
+        'name' => 'OpenRouter uji',
+        'preset' => 'openrouter',
+        'base_url' => 'https://openrouter.ai/api/v1',
+        'api_key' => 'sk-or-uji-123456',
+        'is_default' => false,
+        'enabled' => true,
+    ]);
+
+    $conversation = chatStreamConversation($user, 'anthropic/claude-sonnet-4');
+
+    $chatUrls = [];
+
+    Http::fake(function ($request) use (&$chatUrls) {
+        if (str_contains($request->url(), 'generativelanguage.googleapis.com')) {
+            return Http::response([
+                'data' => [
+                    ['id' => 'models/gemini-2.5-flash'],
+                ],
+            ]);
+        }
+
+        if (str_contains($request->url(), '/models')) {
+            return Http::response([
+                'data' => [
+                    ['id' => 'anthropic/claude-sonnet-4', 'name' => 'Anthropic: Claude Sonnet 4'],
+                ],
+            ]);
+        }
+
+        $chatUrls[] = $request->url();
+
+        return Http::response(
+            chatStreamBody(['Jawaban dari OpenRouter']),
+            200,
+            ['Content-Type' => 'text/event-stream'],
+        );
+    });
+
+    $response = $this->actingAs($user)->post(route('chat.stream', $conversation), [
+        'message' => 'Halo',
+    ]);
+
+    $response->assertOk();
+
+    expect($response->streamedContent())->toContain('event: done')
+        ->and($chatUrls)->toHaveCount(1)
+        ->and($chatUrls[0])->toContain('openrouter.ai/api/v1/chat/completions');
+});
+
 it('fails clearly when every model returns an empty answer', function () {
     $user = User::factory()->create();
     chatStreamProvider($user);

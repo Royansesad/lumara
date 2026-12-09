@@ -157,6 +157,77 @@ test('a custom provider with a reported image model uses it', function () {
     expect(app(AiManager::class)->imageModel($user))->toBe('acme/text-to-image-v2');
 });
 
+test('catalog merges models from every connected provider', function () {
+    $user = User::factory()->create();
+
+    $user->aiProviders()->create([
+        'name' => 'Gemini utama',
+        'preset' => 'gemini',
+        'base_url' => 'https://generativelanguage.googleapis.com/v1beta/openai',
+        'api_key' => 'AIza-uji-123456',
+        'is_default' => true,
+        'enabled' => true,
+    ]);
+
+    $openRouter = $user->aiProviders()->create([
+        'name' => 'OpenRouter',
+        'preset' => 'openrouter',
+        'base_url' => 'https://openrouter.ai/api/v1',
+        'api_key' => 'sk-or-uji-123456',
+        'enabled' => true,
+    ]);
+
+    Http::fake([
+        'generativelanguage.googleapis.com/*' => Http::response(['data' => [
+            ['id' => 'models/gemini-2.5-flash'],
+        ]]),
+        'openrouter.ai/api/v1/models' => Http::response(['data' => [
+            ['id' => 'anthropic/claude-sonnet-4', 'name' => 'Anthropic: Claude Sonnet 4'],
+        ]]),
+    ]);
+
+    $catalog = app(AiManager::class)->catalog($user);
+
+    expect(array_column($catalog, 'id'))->toBe(['gemini-2.5-flash', 'anthropic/claude-sonnet-4'])
+        ->and($catalog[1]['provider'])->toBe('OpenRouter')
+        ->and($catalog[1]['provider_id'])->toBe($openRouter->id);
+});
+
+test('credentials follow the provider that owns the selected model', function () {
+    $user = User::factory()->create();
+
+    $user->aiProviders()->create([
+        'name' => 'Gemini utama',
+        'preset' => 'gemini',
+        'base_url' => 'https://generativelanguage.googleapis.com/v1beta/openai',
+        'api_key' => 'AIza-uji-123456',
+        'is_default' => true,
+        'enabled' => true,
+    ]);
+
+    $openRouter = $user->aiProviders()->create([
+        'name' => 'OpenRouter',
+        'preset' => 'openrouter',
+        'base_url' => 'https://openrouter.ai/api/v1',
+        'api_key' => 'sk-or-uji-123456',
+        'enabled' => true,
+    ]);
+
+    Http::fake([
+        'generativelanguage.googleapis.com/*' => Http::response(['data' => [
+            ['id' => 'models/gemini-2.5-flash'],
+        ]]),
+        'openrouter.ai/api/v1/models' => Http::response(['data' => [
+            ['id' => 'anthropic/claude-sonnet-4', 'name' => 'Anthropic: Claude Sonnet 4'],
+        ]]),
+    ]);
+
+    $ai = app(AiManager::class);
+
+    expect($ai->credentialsForModel($user, 'anthropic/claude-sonnet-4')->providerId)->toBe($openRouter->id)
+        ->and($ai->credentialsForModel($user, 'gemini-2.5-flash')->effectivePreset())->toBe('gemini');
+});
+
 test('openrouter models are listed with their provider names', function () {
     $user = User::factory()->create();
     providerFor($user, 'openrouter');

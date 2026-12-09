@@ -20,9 +20,9 @@ use Throwable;
  */
 class OpenAiCompatibleClient
 {
-    public function __construct(private readonly ProviderCredentials $credentials) {}
+    public function __construct(protected readonly ProviderCredentials $credentials) {}
 
-    private function request(): PendingRequest
+    protected function request(): PendingRequest
     {
         $headers = ['Accept' => 'application/json'];
 
@@ -136,14 +136,7 @@ class OpenAiCompatibleClient
             $response = $this->request()
                 ->withHeaders(['Accept' => 'text/event-stream'])
                 ->withOptions(['stream' => true])
-                ->post($this->url('chat/completions'), [
-                    'model' => $model,
-                    'messages' => $messages,
-                    'temperature' => $options['temperature'] ?? 0.7,
-                    'max_tokens' => $options['max_tokens'] ?? 8192,
-                    'stream' => true,
-                    'stream_options' => ['include_usage' => true],
-                ]);
+                ->post($this->url('chat/completions'), $this->streamPayload($messages, $model, $options));
         } catch (ConnectionException $exception) {
             throw $this->connectionFailure($exception);
         }
@@ -175,6 +168,26 @@ class OpenAiCompatibleClient
                 yield $chunk;
             }
         }
+    }
+
+    /**
+     * Payload streaming standar OpenAI. Handler provider dapat mengubahnya bila
+     * endpoint menolak field tertentu.
+     *
+     * @param  array<int, array{role: string, content: string}>  $messages
+     * @param  array<string, mixed>  $options
+     * @return array<string, mixed>
+     */
+    protected function streamPayload(array $messages, string $model, array $options): array
+    {
+        return [
+            'model' => $model,
+            'messages' => $messages,
+            'temperature' => $options['temperature'] ?? 0.7,
+            'max_tokens' => $options['max_tokens'] ?? 8192,
+            'stream' => true,
+            'stream_options' => ['include_usage' => true],
+        ];
     }
 
     private function parseLine(string $line): ?ChatChunk
@@ -397,7 +410,7 @@ class OpenAiCompatibleClient
         return rtrim($this->credentials->baseUrl, '/').'/'.ltrim($path, '/');
     }
 
-    private function failure(int $status, ?string $message): AiException
+    protected function failure(int $status, ?string $message): AiException
     {
         $retryable = in_array($status, [408, 409, 425], true) || $status >= 500;
 
@@ -897,7 +910,7 @@ class OpenAiCompatibleClient
      * Pesan error provider sebagai teks. Tidak mengasumsikan error.message selalu string, dan
      * menyertakan error.metadata.raw milik OpenRouter yang memuat penyebab sebenarnya.
      */
-    private function errorDetail(Response $response): ?string
+    protected function errorDetail(Response $response): ?string
     {
         $error = $response->json('error');
 
@@ -913,6 +926,15 @@ class OpenAiCompatibleClient
 
         $message = is_scalar($message) ? trim((string) $message) : '';
 
+        if ($message === '') {
+            $message = $this->cloudflareErrorDetail($response);
+        }
+
+        // Body non-JSON (mis. halaman HTML gateway) tetap memberi petunjuk.
+        if ($message === '') {
+            $message = str(strip_tags($response->body()))->squish()->limit(300)->toString();
+        }
+
         $raw = is_array($error) ? data_get($error, 'metadata.raw') : null;
 
         if (is_array($raw)) {
@@ -924,6 +946,18 @@ class OpenAiCompatibleClient
         }
 
         return $message === '' ? null : $message;
+    }
+
+    /**
+     * Cloudflare mengirim galat di `errors[]`, bukan `error.message`.
+     */
+    protected function cloudflareErrorDetail(Response $response): string
+    {
+        return collect((array) $response->json('errors', []))
+            ->map(fn ($item): mixed => is_array($item) ? ($item['message'] ?? null) : (is_scalar($item) ? $item : null))
+            ->filter(fn ($value): bool => is_string($value) && trim($value) !== '')
+            ->map(fn (string $value): string => trim($value))
+            ->implode('; ');
     }
 
     private function gemini404Hint(): string

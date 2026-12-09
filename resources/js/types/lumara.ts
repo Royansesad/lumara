@@ -69,6 +69,8 @@ export type ModelOption = {
     kind: string;
     pricing: number;
     context?: number | null;
+    provider?: string;
+    provider_id?: number | null;
 };
 
 export type ProviderRecord = {

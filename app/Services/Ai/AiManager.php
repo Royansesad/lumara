@@ -13,6 +13,8 @@ use Illuminate\Support\Facades\Cache;
 
 class AiManager
 {
+    public function __construct(private readonly AiClientFactory $clients = new AiClientFactory) {}
+
     public function credentialsFor(User $user): ProviderCredentials
     {
         $provider = $user->aiProviders()
@@ -32,17 +34,10 @@ class AiManager
             );
         }
 
-        $platformKey = (string) config('services.openai.key');
+        $platform = $this->platformCredentials();
 
-        if ($platformKey !== '') {
-            return new ProviderCredentials(
-                providerId: null,
-                name: 'Lumara Platform',
-                preset: 'openai',
-                baseUrl: (string) config('services.openai.base_url'),
-                apiKey: $platformKey,
-                isPlatform: true,
-            );
+        if ($platform instanceof ProviderCredentials) {
+            return $platform;
         }
 
         throw new AiException(
@@ -82,12 +77,97 @@ class AiManager
 
     public function clientFor(User $user): OpenAiCompatibleClient
     {
-        return new OpenAiCompatibleClient($this->credentialsFor($user));
+        return $this->clients->make($this->credentialsFor($user));
     }
 
     public function clientForProvider(User $user, ?int $providerId = null): OpenAiCompatibleClient
     {
-        return new OpenAiCompatibleClient($this->credentialsForProvider($user, $providerId));
+        return $this->clients->make($this->credentialsForProvider($user, $providerId));
+    }
+
+    public function clientForCredentials(ProviderCredentials $credentials): OpenAiCompatibleClient
+    {
+        return $this->clients->make($credentials);
+    }
+
+    /**
+     * Kredensial kunci platform bersama, bila dikonfigurasi.
+     */
+    public function platformCredentials(): ?ProviderCredentials
+    {
+        $platformKey = (string) config('services.openai.key');
+
+        if ($platformKey === '') {
+            return null;
+        }
+
+        return new ProviderCredentials(
+            providerId: null,
+            name: 'Lumara Platform',
+            preset: 'openai',
+            baseUrl: (string) config('services.openai.base_url'),
+            apiKey: $platformKey,
+            isPlatform: true,
+        );
+    }
+
+    /**
+     * Kredensial provider pemilik model terpilih, supaya model dari provider
+     * mana pun dikirim ke endpoint yang benar. Model yang tidak dikenal
+     * memakai provider default.
+     */
+    public function credentialsForModel(User $user, string $model): ProviderCredentials
+    {
+        foreach ($this->providerSources($user) as $source) {
+            foreach ($this->modelsFor($source['credentials']) as $info) {
+                if ($info->id === $model) {
+                    return $source['credentials'];
+                }
+            }
+        }
+
+        return $this->credentialsFor($user);
+    }
+
+    /**
+     * Provider aktif pengguna (urut default) ditambah kunci platform.
+     *
+     * @return array<int, array{credentials: ProviderCredentials, provider_id: int|null}>
+     */
+    private function providerSources(User $user): array
+    {
+        $sources = [];
+
+        $providers = $user->aiProviders()
+            ->where('enabled', true)
+            ->orderByDesc('is_default')
+            ->orderBy('id')
+            ->get();
+
+        foreach ($providers as $provider) {
+            if (! $provider->hasKey()) {
+                continue;
+            }
+
+            $sources[] = [
+                'credentials' => new ProviderCredentials(
+                    providerId: $provider->id,
+                    name: $provider->name,
+                    preset: $provider->preset,
+                    baseUrl: $provider->base_url,
+                    apiKey: (string) $provider->api_key,
+                ),
+                'provider_id' => $provider->id,
+            ];
+        }
+
+        $platform = $this->platformCredentials();
+
+        if ($platform instanceof ProviderCredentials) {
+            $sources[] = ['credentials' => $platform, 'provider_id' => null];
+        }
+
+        return $sources;
     }
 
     public function hasProvider(User $user): bool
@@ -117,7 +197,7 @@ class AiManager
                 now()->addMinutes(10),
                 fn (): array => array_map(
                     fn (ModelInfo $model): array => $model->toArray(),
-                    (new OpenAiCompatibleClient($credentials))->listModels(),
+                    $this->clients->make($credentials)->listModels(),
                 ),
             );
         } catch (AiException|ConnectionException) {
@@ -154,9 +234,11 @@ class AiManager
             fn (ModelInfo $model): bool => $model->kind === 'chat',
         ));
 
-        $preferred = $credentials->preset === 'gemini'
-            ? (string) config('services.gemini.model', 'gemini-2.5-flash')
-            : (string) config('services.openai.model', 'gpt-4o-mini');
+        $preferred = match ($credentials->effectivePreset()) {
+            'gemini' => (string) config('services.gemini.model', 'gemini-2.5-flash'),
+            'cloudflare' => CloudflareWorkersAiClient::FALLBACK_MODELS[0],
+            default => (string) config('services.openai.model', 'gpt-4o-mini'),
+        };
 
         foreach ([$preferred, 'openai/'.$preferred] as $candidate) {
             foreach ($chatModels as $model) {
@@ -221,36 +303,59 @@ class AiManager
     }
 
     /**
-     * @return array<int, array{id: string, label: string, kind: string, pricing: float, context: int|null}>
+     * Katalog model gabungan dari semua provider aktif milik pengguna, bukan
+     * hanya provider default. Setiap entri membawa provider_id agar chat bisa
+     * mengirim permintaan ke provider pemilik model.
+     *
+     * @return array<int, array{id: string, label: string, kind: string, pricing: float, context: int|null, provider: string, provider_id: int|null}>
      */
     public function catalog(User $user): array
     {
-        try {
-            $credentials = $this->credentialsFor($user);
-        } catch (AiException) {
+        $sources = $this->providerSources($user);
+
+        if ($sources === []) {
             // Tanpa provider pun katalog tetap menampilkan model preset yang terdaftar
             // agar pemilih model tidak kosong saat onboarding.
             return $this->seededCatalog(['platform', ...array_keys(AiProvider::PRESETS)]);
         }
 
-        $models = $this->modelsFor($credentials);
+        $catalog = [];
+        $seen = [];
 
-        if ($models !== []) {
-            return array_map(fn (ModelInfo $model): array => [
-                'id' => $model->id,
-                'label' => $model->label,
-                'kind' => $model->kind,
-                'pricing' => 0.0,
-                'context' => $model->contextWindow,
-            ], $models);
+        foreach ($sources as $source) {
+            foreach ($this->modelsFor($source['credentials']) as $model) {
+                // Id model dipakai sebagai nilai pilihan, jadi id yang sama dari
+                // provider lain tidak ditambahkan dua kali.
+                if (isset($seen[$model->id])) {
+                    continue;
+                }
+
+                $seen[$model->id] = true;
+
+                $catalog[] = [
+                    'id' => $model->id,
+                    'label' => $model->label,
+                    'kind' => $model->kind,
+                    'pricing' => 0.0,
+                    'context' => $model->contextWindow,
+                    'provider' => $source['credentials']->name,
+                    'provider_id' => $source['provider_id'],
+                ];
+            }
         }
 
-        return $this->seededCatalog([$credentials->preset, 'platform']);
+        if ($catalog !== []) {
+            return $catalog;
+        }
+
+        $presets = array_map(fn (array $source): string => $source['credentials']->effectivePreset(), $sources);
+
+        return $this->seededCatalog(array_values(array_unique([...$presets, 'platform'])));
     }
 
     /**
      * @param  array<int, string>  $presets
-     * @return array<int, array{id: string, label: string, kind: string, pricing: float, context: int|null}>
+     * @return array<int, array{id: string, label: string, kind: string, pricing: float, context: int|null, provider: string, provider_id: int|null}>
      */
     private function seededCatalog(array $presets): array
     {
@@ -266,6 +371,8 @@ class AiManager
                 'kind' => $model->kind,
                 'pricing' => (float) $model->input_cost_per_1k,
                 'context' => $model->context_window,
+                'provider' => (string) ($model->provider_preset ?: 'platform'),
+                'provider_id' => null,
             ])
             ->values()
             ->all();

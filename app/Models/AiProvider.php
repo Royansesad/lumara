@@ -29,6 +29,12 @@ class AiProvider extends Model
         'openai' => 'OpenAI',
         'gemini' => 'Google Gemini',
         'openrouter' => 'OpenRouter',
+        'cloudflare' => 'Cloudflare Workers AI',
+        'groq' => 'Groq',
+        'deepseek' => 'DeepSeek',
+        'mistral' => 'Mistral AI',
+        'xai' => 'xAI (Grok)',
+        'together' => 'Together AI',
         'custom' => 'Custom (OpenAI compatible)',
     ];
 
@@ -63,6 +69,12 @@ class AiProvider extends Model
             'openai/gpt-image-1',
             'black-forest-labs/flux.2-pro',
         ],
+        'cloudflare' => ['@cf/black-forest-labs/flux-1-schnell'],
+        'groq' => [],
+        'deepseek' => [],
+        'mistral' => [],
+        'xai' => ['grok-2-image'],
+        'together' => [],
         'custom' => [],
     ];
 
@@ -116,6 +128,12 @@ class AiProvider extends Model
         return match ($preset) {
             'gemini' => self::GEMINI_NATIVE_BASE_URL.'/openai',
             'openrouter' => 'https://openrouter.ai/api/v1',
+            'cloudflare' => 'https://api.cloudflare.com/client/v4/accounts/YOUR_ACCOUNT_ID/ai/v1',
+            'groq' => 'https://api.groq.com/openai/v1',
+            'deepseek' => 'https://api.deepseek.com/v1',
+            'mistral' => 'https://api.mistral.ai/v1',
+            'xai' => 'https://api.x.ai/v1',
+            'together' => 'https://api.together.xyz/v1',
             'custom' => 'https://api.example.com/v1',
             default => 'https://api.openai.com/v1',
         };
@@ -149,6 +167,22 @@ class AiProvider extends Model
 
         if (str_contains($baseUrl, 'api.openai.com')) {
             return 'openai';
+        }
+
+        if (str_contains($baseUrl, 'api.cloudflare.com')) {
+            return 'cloudflare';
+        }
+
+        foreach ([
+            'api.groq.com' => 'groq',
+            'api.deepseek.com' => 'deepseek',
+            'api.mistral.ai' => 'mistral',
+            'api.x.ai' => 'xai',
+            'api.together.xyz' => 'together',
+        ] as $host => $detected) {
+            if (str_contains($baseUrl, $host)) {
+                return $detected;
+            }
         }
 
         return $preset === '' ? 'custom' : $preset;

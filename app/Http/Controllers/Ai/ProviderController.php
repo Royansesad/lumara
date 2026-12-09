@@ -4,12 +4,14 @@ namespace App\Http\Controllers\Ai;
 
 use App\Http\Controllers\Controller;
 use App\Models\AiProvider;
+use App\Services\Ai\AiClientFactory;
 use App\Services\Ai\AiException;
 use App\Services\Ai\AiManager;
+use App\Services\Ai\CloudflareWorkersAiClient;
 use App\Services\Ai\Dto\ProviderCredentials;
-use App\Services\Ai\OpenAiCompatibleClient;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -50,7 +52,7 @@ class ProviderController extends Controller
         $provider = $request->user()->aiProviders()->create([
             'name' => $data['name'],
             'preset' => $preset,
-            'base_url' => ($data['base_url'] ?? null) ?: AiProvider::defaultBaseUrl($preset),
+            'base_url' => $this->baseUrlFor($preset, $data['base_url'] ?? null),
             'api_key' => $data['api_key'],
             'is_default' => $isDefault,
             'enabled' => true,
@@ -79,6 +81,13 @@ class ProviderController extends Controller
             unset($data['api_key']);
         }
 
+        if (array_key_exists('base_url', $data) || ($data['preset'] ?? $provider->preset) === 'cloudflare') {
+            $data['base_url'] = $this->baseUrlFor(
+                $data['preset'] ?? $provider->preset,
+                $data['base_url'] ?? $provider->base_url,
+            );
+        }
+
         $provider->update($data);
 
         if ($provider->is_default) {
@@ -100,7 +109,7 @@ class ProviderController extends Controller
         return response()->json(['deleted' => true]);
     }
 
-    public function models(Request $request, ?AiProvider $provider = null): JsonResponse
+    public function models(Request $request, AiClientFactory $clients, ?AiProvider $provider = null): JsonResponse
     {
         $data = $request->validate([
             'preset' => ['nullable', 'string', 'in:'.implode(',', array_keys(AiProvider::PRESETS))],
@@ -130,7 +139,7 @@ class ProviderController extends Controller
         }
 
         try {
-            $models = (new OpenAiCompatibleClient($credentials))->listModels();
+            $models = $clients->make($credentials)->listModels();
 
             if ($provider instanceof AiProvider) {
                 $provider->update(['last_checked_at' => now(), 'last_error' => null]);
@@ -165,6 +174,28 @@ class ProviderController extends Controller
             'api_key' => ['required', 'string', 'max:400'],
             'is_default' => ['nullable', 'boolean'],
         ]);
+    }
+
+    /**
+     * Normalisasi dan validasi base URL sebelum disimpan. Preset Cloudflare
+     * memakai bentuk tetap `/client/v4/accounts/{id}/ai/v1`.
+     */
+    private function baseUrlFor(string $preset, ?string $baseUrl): string
+    {
+        $resolved = filled($baseUrl) ? (string) $baseUrl : AiProvider::defaultBaseUrl($preset);
+
+        if ($preset !== 'cloudflare') {
+            return $resolved;
+        }
+
+        $resolved = CloudflareWorkersAiClient::normalizeBaseUrl($resolved);
+        $problem = CloudflareWorkersAiClient::baseUrlProblem($resolved);
+
+        if ($problem !== null) {
+            throw ValidationException::withMessages(['base_url' => $problem]);
+        }
+
+        return $resolved;
     }
 
     private function credentialsFor(AiProvider $provider): ProviderCredentials

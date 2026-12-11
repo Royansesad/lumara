@@ -108,14 +108,14 @@ class OverviewController extends Controller
 
         return Inertia::render('admin/dashboard', [
             'metrics' => [
-                'requests' => (int) ($totals->requests ?? 0),
-                'tokens' => (int) ($totals->tokens ?? 0),
-                'cost' => (float) ($totals->cost ?? 0),
+                'requests' => (int) ($totals?->getAttribute('requests') ?? 0),
+                'tokens' => (int) ($totals?->getAttribute('tokens') ?? 0),
+                'cost' => (float) ($totals?->getAttribute('cost') ?? 0),
                 'users' => User::query()->count(),
                 'active_models' => AiModel::query()->where('is_active', true)->count(),
-                'compute_hours' => round((int) ($totals->latency ?? 0) / 3_600_000, 1),
-                'success_rate' => (int) ($totals->requests ?? 0) > 0
-                    ? (int) round((int) $totals->successful / (int) $totals->requests * 100)
+                'compute_hours' => round((int) ($totals?->getAttribute('latency') ?? 0) / 3_600_000, 1),
+                'success_rate' => (int) ($totals?->getAttribute('requests') ?? 0) > 0
+                    ? (int) round((int) $totals?->getAttribute('successful') / (int) $totals?->getAttribute('requests') * 100)
                     : 0,
             ],
             'distribution' => $distribution->map(function (AiRequest $row) use ($distributionTotal): array {

@@ -91,7 +91,7 @@ class AppServiceProvider extends ServiceProvider
     protected function configureRateLimiting(): void
     {
         RateLimiter::for('api-token', fn (Request $request): Limit => Limit::perMinute(60)
-            ->by((string) ($request->attributes->get('apiToken')?->id ?? $request->ip())));
+            ->by((string) (data_get($request->attributes->get('apiToken'), 'id') ?? $request->ip())));
     }
 
     /**

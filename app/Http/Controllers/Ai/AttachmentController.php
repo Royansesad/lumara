@@ -77,6 +77,16 @@ class AttachmentController extends Controller
             return null;
         }
 
+        // Berkas ZIP bisa mengekspansi jauh lebih besar dari ukurannya; batasi
+        // XML utama agar unggahan kecil tidak menghabiskan memori.
+        $stat = $zip->statName('word/document.xml');
+
+        if ($stat === false || (int) $stat['size'] > 5 * 1024 * 1024) {
+            $zip->close();
+
+            return null;
+        }
+
         $xml = $zip->getFromName('word/document.xml');
         $zip->close();
 

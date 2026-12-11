@@ -29,7 +29,7 @@ Route::prefix('v1')->group(function (): void {
                     'token' => $token->name,
                     'abilities' => $token->abilities ?? ['*'],
                     'expires_at' => $token->expires_at?->toIso8601String(),
-                    'last_used_at' => now()->toIso8601String(),
+                    'last_used_at' => $token->last_used_at?->toIso8601String(),
                 ],
             ];
         })->name('api.me');

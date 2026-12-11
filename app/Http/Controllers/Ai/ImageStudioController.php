@@ -235,7 +235,7 @@ class ImageStudioController extends Controller
             return [];
         }
 
-        $images = array_values(array_map(fn (ModelInfo $model): array => [
+        $images = array_map(fn (ModelInfo $model): array => [
             'id' => $model->id,
             'label' => $model->label,
             'kind' => $model->kind,
@@ -244,7 +244,7 @@ class ImageStudioController extends Controller
         ], array_values(array_filter(
             $models,
             fn (ModelInfo $model): bool => $model->kind === 'image',
-        ))));
+        )));
 
         return $images !== [] ? $images : $this->fallbackImageModels($credentials->effectivePreset());
     }

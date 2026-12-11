@@ -59,6 +59,7 @@ class PagesController extends Controller
                 $type = $parts[3];
                 $count = (int) $setting->value;
 
+                $articles[$slug] ??= ['helpful' => 0, 'not_helpful' => 0];
                 $articles[$slug][$type] = $count;
                 $total[$type] += $count;
             });

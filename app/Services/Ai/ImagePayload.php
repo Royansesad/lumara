@@ -55,6 +55,15 @@ final class ImagePayload
     }
 
     /**
+     * SVG bisa memuat skrip. Berkas disimpan di disk publik, jadi SVG harus
+     * ditolak agar tidak menjadi stored XSS saat dibuka dari domain aplikasi.
+     */
+    public static function isSvg(string $binary): bool
+    {
+        return str_contains(strtolower(substr($binary, 0, 512)), '<svg');
+    }
+
+    /**
      * Ukuran piksel yang diterima model. gpt-image-1 menerima 1024x1024, 1536x1024 dan 1024x1536,
      * sedangkan DALL·E 3 hanya 1024x1024, 1792x1024 dan 1024x1792 (DALL·E 2 hanya persegi).
      */

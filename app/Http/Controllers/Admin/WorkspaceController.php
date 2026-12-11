@@ -127,14 +127,13 @@ class WorkspaceController extends Controller
      */
     private function activityModules(): array
     {
-        return AdminActivityLog::query()
+        return array_values(AdminActivityLog::query()
             ->distinct()
             ->pluck('action')
             ->map(fn (string $action): string => str($action)->before('.')->toString())
             ->unique()
             ->sort()
-            ->values()
-            ->all();
+            ->all());
     }
 
     public function updateRole(Request $request, RolePermission $role): JsonResponse
@@ -205,7 +204,7 @@ class WorkspaceController extends Controller
             'user_id' => ['required', 'integer', 'exists:users,id'],
         ]);
 
-        $target = User::query()->findOrFail($data['user_id']);
+        $target = User::query()->whereKey($data['user_id'])->firstOrFail();
 
         if (! $target->isAdmin()) {
             $target->update(['role' => 'admin']);

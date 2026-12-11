@@ -21,13 +21,6 @@ type Props = {
     showUsage: boolean;
 };
 
-const tujuan = [
-    { key: 'menulis', label: 'Menulis' },
-    { key: 'pemrograman', label: 'Pemrograman' },
-    { key: 'edukasi', label: 'Ringkas' },
-    { key: 'gambar', label: 'Terjemahkan' },
-];
-
 function groupConversations(items: ConversationSummary[]) {
     const now = Date.now();
     const groups: { label: string; items: ConversationSummary[] }[] = [
@@ -60,7 +53,7 @@ function timeLabel(value: string | null): string {
     return new Date(value).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }).replace(':', '.') + ' WIB';
 }
 
-export default function ChatShow({ conversation, conversations, catalog, defaultModel, providerReady, showUsage }: Props) {
+export default function ChatShow({ conversation, conversations, catalog, defaultModel, providerReady, showUsage, modes }: Props) {
     const page = usePage<{ workspace: WorkspaceSummary; auth: { user: { name: string } } }>();
     const userName = page.props.auth.user.name;
     const [messages, setMessages] = useState<ChatMessage[]>(conversation.messages);
@@ -82,6 +75,7 @@ export default function ChatShow({ conversation, conversations, catalog, default
     const autoStarted = useRef(false);
 
     const workspace = page.props.workspace;
+    const targets = useMemo(() => Object.entries(modes).map(([key, value]) => ({ key, label: value.label })), [modes]);
     const lastMessage = messages[messages.length - 1];
     const groups = useMemo(() => groupConversations(conversations.filter((item) => item.title.toLowerCase().includes(search.toLowerCase()))), [conversations, search]);
     const artifacts = useMemo(() => collectArtifacts(messages), [messages]);
@@ -141,6 +135,14 @@ export default function ChatShow({ conversation, conversations, catalog, default
                 setMessages((current) => current.map((item) => (item.id === 0 ? { ...item, model_slug: nextModel } : item)));
             },
             onDone: (payload) => {
+                if (assistant === '') {
+                    toast.error('Provider tidak mengirim jawaban. Coba lagi atau pilih model lain.');
+                    setStatus('error');
+                    setMessages((current) => current.filter((item) => item.id !== 0));
+
+                    return;
+                }
+
                 setStatus('selesai');
 
                 if (payload.model) {
@@ -359,7 +361,7 @@ export default function ChatShow({ conversation, conversations, catalog, default
 
                     <div className="flex flex-wrap items-center gap-1.5 px-4 pb-2 pt-2">
                         <span className="text-[8px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Tujuan</span>
-                        {tujuan.map((item) => (
+                        {targets.map((item) => (
                             <button
                                 key={item.key}
                                 type="button"
@@ -449,6 +451,19 @@ export default function ChatShow({ conversation, conversations, catalog, default
                                 className="rounded-full bg-amber-600 px-2.5 py-1 text-[10px] font-medium text-white transition hover:bg-amber-700"
                             >
                                 Lanjutkan jawaban
+                            </button>
+                        </div>
+                    )}
+
+                    {!streaming && status === 'error' && lastMessage?.role === 'user' && (
+                        <div className="flex flex-wrap items-center gap-2 border-t border-border bg-amber-50/70 px-4 py-2 text-[10.5px] text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+                            <span>Jawaban gagal dimuat dari provider.</span>
+                            <button
+                                type="button"
+                                onClick={() => void send('')}
+                                className="rounded-full bg-amber-600 px-2.5 py-1 text-[10px] font-medium text-white transition hover:bg-amber-700"
+                            >
+                                Coba lagi
                             </button>
                         </div>
                     )}

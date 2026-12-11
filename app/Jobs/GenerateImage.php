@@ -14,7 +14,6 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Queue\MaxAttemptsExceededException;
-use Illuminate\Queue\TimeoutExceededException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -157,7 +156,9 @@ class GenerateImage implements ShouldQueue
             return;
         }
 
-        $message = $exception instanceof MaxAttemptsExceededException || $exception instanceof TimeoutExceededException
+        // TimeoutExceededException adalah turunan MaxAttemptsExceededException,
+        // jadi satu pemeriksaan sudah mencakup job yang kehabisan waktu.
+        $message = $exception instanceof MaxAttemptsExceededException
             ? 'Render melebihi batas waktu. Coba kurangi jumlah hasil atau pilih model yang lebih cepat.'
             : ($exception?->getMessage() ?: 'Render dihentikan sebelum selesai.');
 
@@ -270,7 +271,7 @@ class GenerateImage implements ShouldQueue
             $usage->record(
                 user: $generation->user,
                 providerId: $generation->ai_provider_id,
-                preset: $credentials?->preset ?? 'platform',
+                preset: $credentials instanceof ProviderCredentials ? $credentials->preset : 'platform',
                 modelSlug: $generation->model_slug,
                 tokensIn: 0,
                 tokensOut: 0,
@@ -317,6 +318,10 @@ class GenerateImage implements ShouldQueue
 
         if (! is_string($contents) || $contents === '') {
             throw new AiException('Provider mengembalikan data gambar yang kosong atau tidak valid.');
+        }
+
+        if (ImagePayload::isSvg($contents)) {
+            throw new AiException('Provider mengembalikan SVG. Simpan hasil sebagai PNG/JPG karena SVG tidak diizinkan.');
         }
 
         $path = 'generations/'.$generation->uuid.'-'.$index.'.'.ImagePayload::extension($contents);

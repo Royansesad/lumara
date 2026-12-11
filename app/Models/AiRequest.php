@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Carbon;
 
 /**
  * @property int $id
@@ -23,6 +24,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string|null $guardrail_signal
  * @property string|null $risk_level
  * @property string|null $risk_signal
+ * @property string|null $moderation_status
+ * @property string|null $moderation_reason
+ * @property Carbon|null $moderation_reviewed_at
+ * @property int|null $moderation_reviewed_by
  * @property int|null $moderation_assigned_to
  * @property int|null $api_token_id
  * @property-read User|null $user

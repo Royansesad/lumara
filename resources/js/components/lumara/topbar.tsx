@@ -1,5 +1,5 @@
-import { Link, usePage } from '@inertiajs/react';
-import { useQuery } from '@tanstack/react-query';
+import { Link, router, usePage } from '@inertiajs/react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, ChevronDown, Menu, Search, Settings, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { LumaraMark } from '@/components/lumara/logo';
@@ -11,6 +11,7 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import type { LumaraUser } from '@/types/lumara';
 
@@ -23,8 +24,24 @@ export function LumaraTopbar({ onOpenMenu }: { onOpenMenu?: () => void }) {
     const page = usePage<{ auth: { user: LumaraUser }; unreadNotifications: number }>();
     const user = page.props.auth.user;
     const [open, setOpen] = useState(false);
+    const [marking, setMarking] = useState(false);
     const searchRef = useRef<HTMLInputElement>(null);
     const unread = page.props.unreadNotifications ?? 0;
+    const queryClient = useQueryClient();
+
+    const markAllRead = async () => {
+        setMarking(true);
+
+        try {
+            await api.post('/api/notifikasi/read', {});
+            await queryClient.invalidateQueries({ queryKey: ['notifications'] });
+            router.reload({ only: ['unreadNotifications'] });
+        } catch {
+            toast.error('Gagal menandai notifikasi sebagai dibaca.');
+        } finally {
+            setMarking(false);
+        }
+    };
 
     useEffect(() => {
         const onKeyDown = (event: KeyboardEvent) => {
@@ -108,6 +125,15 @@ export function LumaraTopbar({ onOpenMenu }: { onOpenMenu?: () => void }) {
                         <DropdownMenuLabel className="px-2 text-[10px] uppercase tracking-wider text-muted-foreground">
                             Notifikasi
                         </DropdownMenuLabel>
+                        {unread > 0 && (
+                            <DropdownMenuItem
+                                disabled={marking}
+                                onSelect={() => void markAllRead()}
+                                className="justify-center rounded-xl text-[11px] font-medium text-accent-foreground"
+                            >
+                                {marking ? 'Menandai...' : 'Tandai semua dibaca'}
+                            </DropdownMenuItem>
+                        )}
                         {(notifications.data?.notifications ?? []).length === 0 && (
                             <p className="px-2 py-6 text-center text-xs text-muted-foreground">
                                 {notifications.isLoading ? 'Memuat...' : 'Belum ada notifikasi baru.'}

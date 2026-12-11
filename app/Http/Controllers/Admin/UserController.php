@@ -132,6 +132,7 @@ class UserController extends Controller
                 'tag' => $target->update(['workspace_tag' => $data['tag'] ?? null]),
                 'activate' => $target->update(['is_active' => true]),
                 'deactivate' => $target->update(['is_active' => false]),
+                default => null,
             };
 
             $updated++;
@@ -142,6 +143,7 @@ class UserController extends Controller
             'tag' => 'menandai workspace',
             'activate' => 'mengaktifkan',
             'deactivate' => 'menonaktifkan',
+            default => 'memperbarui',
         };
 
         $this->audit->record($actor, 'pengguna.bulk', "Tindakan massal {$label} untuk {$updated} pengguna.");

@@ -21,7 +21,7 @@ class AutomationController extends Controller
     {
         return Inertia::render('admin/automation', [
             'automations' => AutomationRule::query()
-                ->with(['history' => fn ($query) => $query->with('user:id,name')->limit(10)])
+                ->with(['history' => fn ($query) => $query->with('user:id,name')])
                 ->orderBy('id')
                 ->get()
                 ->map(fn (AutomationRule $rule): array => [
@@ -33,7 +33,8 @@ class AutomationController extends Controller
                     'status' => $rule->status,
                     'runs' => $rule->runs,
                     'last_run_at' => $rule->last_run_at?->diffForHumans(),
-                    'history' => $rule->history->map(fn (AutomationRun $run): array => [
+                    // Batas 10 diterapkan per aturan, bukan pada seluruh query eager load.
+                    'history' => $rule->history->take(10)->map(fn (AutomationRun $run): array => [
                         'id' => $run->id,
                         'status' => $run->status,
                         'output' => $run->output,

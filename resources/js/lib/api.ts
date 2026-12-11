@@ -22,6 +22,19 @@ export function csrfHeaders(): Record<string, string> {
     return { 'X-CSRF-TOKEN': metaCsrfToken() };
 }
 
+function parsePayload(text: string): Record<string, unknown> {
+    if (text === '') {
+        return {};
+    }
+
+    try {
+        return JSON.parse(text) as Record<string, unknown>;
+    } catch {
+        // Halaman galat HTML (mis. 419/500) bukan JSON; beri pesan umum saja.
+        return {};
+    }
+}
+
 function baseHeaders(): HeadersInit {
     return {
         'Content-Type': 'application/json',
@@ -48,8 +61,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
         body: body === undefined ? undefined : JSON.stringify(body),
     });
 
-    const text = await response.text();
-    const payload = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    const payload = parsePayload(await response.text());
 
     if (!response.ok) {
         const message =
@@ -74,8 +86,7 @@ async function requestForm<T>(url: string, body: FormData): Promise<T> {
         body,
     });
 
-    const text = await response.text();
-    const payload = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    const payload = parsePayload(await response.text());
 
     if (!response.ok) {
         const message =
@@ -225,7 +236,9 @@ export async function streamChat(url: string, body: unknown, handlers: StreamHan
         handleEvent(buffer);
     }
 
+    // Koneksi tertutup tanpa event done/error berarti jawaban tidak pernah
+    // selesai. Jangan anggap sukses: pengguna harus tahu dan bisa mencoba lagi.
     if (!finished) {
-        handlers.onDone({ tokens: 0, title: '' });
+        handlers.onError('Koneksi ke provider terputus sebelum jawaban selesai. Coba lagi.');
     }
 }

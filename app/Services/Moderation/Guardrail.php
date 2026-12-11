@@ -64,13 +64,12 @@ class Guardrail
      */
     public function rules(): array
     {
-        return collect(self::RULES)
+        return array_values(collect(self::RULES)
             ->map(fn (array $rule, string $key): array => [
                 'key' => $key,
                 'title' => $rule['title'],
                 'description' => $rule['description'],
             ])
-            ->values()
-            ->all();
+            ->all());
     }
 }

@@ -11,6 +11,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -54,14 +55,15 @@ class ChatController extends Controller
 
     public function store(Request $request): JsonResponse|RedirectResponse
     {
+        $user = $request->user();
+
         $data = $request->validate([
             'prompt' => ['nullable', 'string', 'max:500000'],
             'mode' => ['nullable', 'string', 'in:menulis,pemrograman,edukasi,gambar'],
-            'project_id' => ['nullable', 'integer', 'exists:projects,id'],
+            'project_id' => ['nullable', 'integer', Rule::exists('projects', 'id')->where('user_id', $user->id)],
             'model' => ['nullable', 'string', 'max:120'],
         ]);
 
-        $user = $request->user();
         $prompt = trim((string) ($data['prompt'] ?? ''));
 
         $conversation = Conversation::create([
@@ -97,7 +99,7 @@ class ChatController extends Controller
             'is_favorite' => ['sometimes', 'boolean'],
             'is_pinned' => ['sometimes', 'boolean'],
             'mode' => ['sometimes', 'string', 'in:menulis,pemrograman,edukasi,gambar'],
-            'project_id' => ['sometimes', 'nullable', 'integer', 'exists:projects,id'],
+            'project_id' => ['sometimes', 'nullable', 'integer', Rule::exists('projects', 'id')->where('user_id', $request->user()->id)],
         ]);
 
         $conversation->update($data);
